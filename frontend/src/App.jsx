@@ -11,11 +11,14 @@ import Budgets from './pages/budgets/Budgets.jsx';
 import AuditHistory from './pages/records/AuditHistory.jsx';
 import Categories from './pages/records/Categories.jsx';
 import Transactions from './pages/records/Transactions.jsx';
-import { readBrowserRoute } from './routes.js';
+import Dashboard from './pages/reporting/Dashboard.jsx';
+import Reports from './pages/reporting/Reports.jsx';
+import { readBrowserRoute, transactionsRoute } from './routes.js';
 
 const SIGN_IN = '/sign-in';
 const PUBLIC_ROUTES = new Set([SIGN_IN, '/accept-invitation', '/request-reset', '/reset']);
-const HOME_ROUTE = { path: '/', title: 'Overview' };
+const HOME_ROUTE = { path: '/dashboard', title: 'Overview' };
+const REPORTS_ROUTE = { path: '/reports', title: 'Reports' };
 const STAFF_ROUTE = { path: '/staff', title: 'Staff access' };
 const TRANSACTIONS_ROUTE = { path: '/transactions', title: 'Transactions' };
 const CATEGORIES_ROUTE = { path: '/categories', title: 'Categories' };
@@ -23,7 +26,7 @@ const AUDIT_CAPABILITY_URL = '/api/v1/transaction-audit/capability';
 const AUDIT_ROUTE = { path: '/audit', title: 'Audit history' };
 const BUDGETS_ROUTE = { path: '/budgets', title: 'Budgets' };
 const ALERTS_ROUTE = { path: '/alerts', title: 'Budget alerts' };
-const GENERAL_GROUP = { label: 'General', routes: [HOME_ROUTE] };
+const GENERAL_GROUP = { label: 'General', routes: [HOME_ROUTE, REPORTS_ROUTE] };
 const BUDGET_GROUP = { label: 'Planning', routes: [BUDGETS_ROUTE, ALERTS_ROUTE] };
 const OWNER_GROUP = { label: 'Administration', routes: [STAFF_ROUTE] };
 
@@ -54,7 +57,8 @@ export default function App({ initialRoute }) {
   const [reviewerRetry, setReviewerRetry] = useState(0);
   const isPublic = PUBLIC_ROUTES.has(path);
   const { status, context, notice, error } = session;
-  const month = selectedMonth ?? context?.reporting_month;
+  const defaultMonth = context?.reporting_month;
+  const month = defaultMonth ? (location.month ?? selectedMonth ?? defaultMonth) : null;
   const request = useMemo(() => createApiClient({
     getCsrfToken: () => context?.csrf_token,
     onSessionExpired: () => setSession((current) => (
@@ -100,6 +104,7 @@ export default function App({ initialRoute }) {
       const next = readBrowserRoute();
       setLocation((current) => (
         current.path === next.path && current.credential === next.credential
+          && current.month === next.month
           ? current : { ...next, revision: current.revision + 1 }
       ));
     }
@@ -149,13 +154,27 @@ export default function App({ initialRoute }) {
 
   function replaceRoute(nextPath) {
     window.history.replaceState(null, '', nextPath);
-    setLocation((current) => ({ path: nextPath, credential: null, revision: current.revision + 1 }));
+    const next = readBrowserRoute();
+    setLocation((current) => ({ ...next, revision: current.revision + 1 }));
   }
 
-  function navigate(nextPath) {
-    if (nextPath !== path) {
-      window.history.pushState(null, '', nextPath);
-      setLocation((current) => ({ path: nextPath, credential: null, revision: current.revision + 1 }));
+  function navigate(destination) {
+    const { pathname, search } = window.location;
+    if (destination !== `${pathname}${search}`) {
+      window.history.pushState(null, '', destination);
+      const next = readBrowserRoute();
+      if (next.month || location.month) {
+        setMonth(next.month ?? location.month);
+      }
+      setLocation((current) => ({ ...next, revision: current.revision + 1, focus: true }));
+    }
+  }
+
+  function changeTransactionMonth(value) {
+    setMonth(value);
+    if (window.location.pathname === TRANSACTIONS_ROUTE.path) {
+      window.history.replaceState(null, '', transactionsRoute(value));
+      setLocation((current) => ({ ...current, month: value }));
     }
   }
 
@@ -219,14 +238,19 @@ export default function App({ initialRoute }) {
   if (isOwner) {
     groups.push(OWNER_GROUP);
   }
-  const route = groups.flatMap(({ routes }) => routes).find((item) => item.path === path);
+  const route = path === '/' ? HOME_ROUTE
+    : groups.flatMap(({ routes }) => routes).find((item) => item.path === path);
   let content = <PageHeading title="Page not found" description="Choose a page in the menu." />;
 
   if (route === HOME_ROUTE) {
     content = (
-      <PageHeading eyebrow="Finance workspace" title={HOME_ROUTE.title}
-        description={`Welcome, ${account.name}.`} />
+      <Dashboard name={account.name} request={request} month={month}
+        onMonthChange={setMonth} revision={recordsRevision} onRecordsChanged={recordsChanged}
+        onNavigate={navigate} />
     );
+  } else if (route === REPORTS_ROUTE) {
+    content = <Reports request={request} month={month} onMonthChange={setMonth}
+      revision={recordsRevision} onNavigate={navigate} />;
   } else if (route === STAFF_ROUTE) {
     content = <StaffAccess request={request} />;
   } else if (!month && (route === TRANSACTIONS_ROUTE || route === BUDGETS_ROUTE)) {
@@ -236,7 +260,7 @@ export default function App({ initialRoute }) {
       </ErrorState>
     );
   } else if (route === TRANSACTIONS_ROUTE) {
-    content = <Transactions request={request} month={month} onMonthChange={setMonth}
+    content = <Transactions request={request} month={month} onMonthChange={changeTransactionMonth}
       revision={recordsRevision} onRecordsChanged={recordsChanged} />;
   } else if (route === CATEGORIES_ROUTE) {
     content = <Categories request={request} revision={recordsRevision} onRecordsChanged={recordsChanged} />;
@@ -262,7 +286,7 @@ export default function App({ initialRoute }) {
 
   return (
     <Workspace key={account.id} groups={groups} route={route} account={account}
-      onNavigate={navigate} onSignOut={signOut}>
+      focusRevision={location.focus ? revision : null} onNavigate={navigate} onSignOut={signOut}>
       {reviewer?.failed && (
         <ErrorState title="Could not check audit access" actions={(
           <button type="button" className="btn btn-shell"

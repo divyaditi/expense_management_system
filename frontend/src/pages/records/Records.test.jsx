@@ -240,7 +240,20 @@ test('a transient audit capability failure can be retried from the workspace', a
   const auditEvents = jest.fn(() => reply([], 403));
   const capability = jest.fn().mockReturnValueOnce(reply({}, 503))
     .mockReturnValue(reply({ can_review: true }));
-  openPage('/', auditEvents, { capability });
+  openPage('/', (path, options) => {
+    if (path === '/api/v1/transaction-audit') {
+      return auditEvents(path, options);
+    }
+    if (path === '/api/v1/dashboard/2025-02') {
+      return reply({
+        month: '2025-02', currency: 'USD', income_total: '0.00', expense_total: '0.00',
+        entry_counts: { income: 0, expense: 0 }, week_buckets: [], category_spending: [],
+        budget_usage: [],
+      });
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  }, { capability });
+  await screen.findByText('No transactions this month.');
   fireEvent.click(await screen.findByRole('button', { name: 'Retry audit access' }));
   const link = await screen.findByRole('link', { name: 'Audit history' });
   expect(auditEvents).not.toHaveBeenCalled();

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 function BrandMark() {
   return (
@@ -17,14 +17,25 @@ function NavigationIcon({ path }) {
     shape = <path d="M3 3v14h14 M7 13v-3 M11 13V7 M15 13V4" />;
   } else if (path === '/alerts') {
     shape = <path d="M7.5 16a2.5 2.5 0 0 0 5 0 M4 13h12l-2-3V7a4 4 0 0 0-8 0v3z" />;
+  } else if (path === '/reports') {
+    shape = <path d="M5 2.5h7l3 3v12H5z M8 8h4 M8 11h4 M8 14h4" />;
   }
   return <svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20"
     fill="none" stroke="currentColor" strokeWidth="1.4">{shape}</svg>;
 }
 
-export default function Workspace({ groups, route, currency, account, onNavigate, onSignOut, children }) {
+export default function Workspace({
+  groups, route, currency, account, focusRevision = null, onNavigate, onSignOut, children,
+}) {
   const [theme, setTheme] = useState('light');
+  const mainRef = useRef(null);
   const darkMode = theme === 'dark';
+
+  useEffect(() => {
+    if (focusRevision !== null) {
+      mainRef.current?.focus();
+    }
+  }, [focusRevision]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -61,7 +72,7 @@ export default function Workspace({ groups, route, currency, account, onNavigate
                           && !event.shiftKey && !event.altKey && onNavigate) {
                           event.preventDefault();
                           onNavigate(path);
-                          document.getElementById('main-content')?.focus();
+
                         }
                       }}>
                       <NavigationIcon path={path} />
@@ -104,7 +115,7 @@ export default function Workspace({ groups, route, currency, account, onNavigate
             <button type="button" className="btn btn-shell" onClick={onSignOut}>Sign out</button>
           </div>
         </header>
-        <main id="main-content" className="main-content" tabIndex={-1}>
+        <main ref={mainRef} id="main-content" className="main-content" tabIndex={-1}>
           {children}
         </main>
       </div>
