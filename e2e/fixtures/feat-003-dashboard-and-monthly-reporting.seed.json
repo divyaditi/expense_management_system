@@ -1,0 +1,284 @@
+{
+  "test_harness": {
+    "environment": "disposable_mysql_with_same_origin_https",
+    "reset_state_between_scenarios": true,
+    "missing_prerequisite_result": "pending_not_passed",
+    "session_setup": "Issue real sessions in separate browser contexts for synthetic accounts. Do not seed passwords, cookies or tokens. Use a clean browser for the signed-out request and retain the original staff session for the revoked request.",
+    "record_setup": "Load only the scenario's initial records. Install limits before expenses. Transaction snapshots are API responses; field values of request records are used only during the specified journey. A soft-deleted snapshot is persisted with its harness deletion timestamp and must not appear in active reads. Budget usage fields are assertions, not stored balances. Run each role independently from the same initial state for the keyboard correction and error recovery journeys.",
+    "non_production_finance": {
+      "currency": "USD",
+      "precision": 2,
+      "timezone": "UTC",
+      "calendar": "calendar_month",
+      "cutover_date": "2024-01-01",
+      "clock_at": "2024-04-15T12:00:00Z",
+      "launch_approval": false
+    },
+    "prerequisites_by_tag": {
+      "approved_final_csv_contract": "OQ-010 / ARC-OQ-012: Obtain the approved final CSV contract and its acceptance expectations before executing the formal export scenario. Current implementation details are smoke expectations only.",
+      "approved_workload_profiles": "OQ-004 / ARC-OQ-008: Product Owner and engineering lead must approve both workloads and provide representative HTTPS staging with private, migrated and indexed managed MySQL. Use authorized trial-only controls for overlapping saves and rollback observation.",
+      "approved_accessibility_matrix": "OQ-005 / ARC-OQ-011: Obtain approved accessibility criteria, browsers, operating systems, devices, viewports, input modes and applicable assistive technology. Record results by role and configuration; keyboard smoke is not formal acceptance.",
+      "controlled_reporting_errors": "Use an authorized test-only transient failure for one February report load and one February export per role; remove each before retry. Record accessible error and recovery evidence.",
+      "approved_baseline_protocol": "OQ-001 / OQ-002 / OQ-010 and ARC-OQ-006 / ARC-OQ-012: Obtain owner and staff approval of the period, time zone, currency, precision, cutover, final CSV detail, equivalent source scope and timing protocol. Require real measured evidence and both signoffs."
+    },
+    "csv_contract": {
+      "status": "current_implementation_only",
+      "pending_final_approval": ["OQ-010", "ARC-OQ-012"],
+      "formal_acceptance": { "status": "pending_not_passed", "approved_contract": null, "observations": null },
+      "headers": ["Reporting period", "Currency", "Figure", "Category", "Amount"],
+      "formula_category_cell_after_csv_parsing": "'=SUM(1,2)",
+      "unauthenticated_or_revoked_http_status": 401,
+      "observation": "Read after the save or delete is confirmed, with writes paused for the same-month comparisons. Parse the entire download, compare all period, currency, figure, category and amount fields, and verify the formula-like label is inert text in a single spreadsheet cell. The current contract checks do not approve final export detail."
+    },
+    "performance": {
+      "status": "pending_approval_and_measurement",
+      "target_source": "ARD-OPS-001",
+      "clock": "Browser monotonic clock including network and rendering, not server timing",
+      "percentile": { "value": 95, "method": "nearest_rank", "sample_basis": "completed successful journeys per workflow per profile" },
+      "workflows": {
+        "transaction_save": { "start": "Submit action", "stop": "Visible save acknowledgement", "p95_max_ms": 1000 },
+        "dashboard_load": { "start": "Navigation or month selection", "stop": "Selected month figures and budgets usable", "p95_max_ms": 2000 },
+        "monthly_report_load": { "start": "Navigation or month selection", "stop": "Selected month totals and category breakdown usable", "p95_max_ms": 2000 },
+        "csv_download": { "start": "Initiate export", "stop": "Browser receives whole file; verify completion and parse", "p95_max_ms": 5000 }
+      },
+      "profiles": {
+        "launch": { "approval": null, "approved_inputs": null, "observations": null },
+        "growth": { "approval": null, "approved_inputs": null, "observations": null }
+      },
+      "inputs_to_approve_per_profile": [
+        "Build, region, service tiers, MySQL version, migrations and indexes",
+        "Active and deleted entry counts, date density, months, categories, budgets, accounts and CSV size",
+        "Concurrent users and roles, arrival rates, pacing and workflow mix",
+        "Samples per workflow, run duration, repeats, warm-up and cache conditions",
+        "Browser, device and network latency, bandwidth, loss and connection conditions"
+      ],
+      "evidence_to_capture": ["raw elapsed samples", "attempted and successful counts", "timeouts", "expected conflicts", "unexpected failures", "per-workflow p95 per profile", "reconciliation evidence"],
+      "growth_reconciliation": "Exercise concurrent creates, edits, deletions, month and category moves, budget changes, stale-version conflicts, threshold recrossings and a forced rollback. Record acknowledged saves and expected rejections separately. Compare committed transaction, audit, budget and alert effects to the operation log. Pause writes or pin an equivalent committed checkpoint for dashboard, report and full CSV reconciliation against an exact independent tally; compare both roles' alert keys against the independent tally by month, scope and threshold. The core ledger is a known probe, not an approved workload size.",
+      "growth_threshold_probe": {
+        "setup": "Reset to a separate ledger with fresh alert history and load only the linked initial records, limit first. Run this correctness probe independently of workload sizing and p95 samples. After each confirmed edit, pause writes while both roles reconcile the checkpoint. Compare all alert keys including multiplicity, and verify the first alert ID persists through the two later checkpoints.",
+        "initial_record_refs": ["owner-session", "staff-session", "supplies", "april-growth-limit", "april-growth-supplies"],
+        "month": "2024-04",
+        "currency": "USD",
+        "income_total": "0.00",
+        "entry_counts": { "income": 0, "expense": 1 },
+        "budget_scope": "business",
+        "budget_limit": "50.00",
+        "weekly_expense_rule": "All spending is in days 1 through 7; all other expense amounts and all income amounts are zero.",
+        "checkpoints": [
+          { "action_record_ref": null, "expense_total": "35.00", "category_amounts": { "Supplies": "35.00" }, "budget_used": "35.00", "budget_percent_used": 70, "alert_keys": [] },
+          { "action_record_ref": "april-growth-first-crossing", "expense_total": "40.00", "category_amounts": { "Supplies": "40.00" }, "budget_used": "40.00", "budget_percent_used": 80, "alert_keys": [{ "month": "2024-04", "scope": "business", "threshold": 80 }] },
+          { "action_record_ref": "april-growth-drop", "expense_total": "35.00", "category_amounts": { "Supplies": "35.00" }, "budget_used": "35.00", "budget_percent_used": 70, "alert_keys": [{ "month": "2024-04", "scope": "business", "threshold": 80 }] },
+          { "action_record_ref": "april-growth-recrossing", "expense_total": "40.00", "category_amounts": { "Supplies": "40.00" }, "budget_used": "40.00", "budget_percent_used": 80, "alert_keys": [{ "month": "2024-04", "scope": "business", "threshold": 80 }] }
+        ]
+      }
+    },
+    "baseline_comparison": {
+      "status": "pending_approval_and_measurement",
+      "target_source": ["KPI-001", "ARD-OPS-004"],
+      "max_app_to_manual_ratio": "0.50",
+      "proposed_boundaries_not_approved": {
+        "start": "First preparation action after the month's source records are ready",
+        "stop": "Agreed report outputs and reconciliation complete"
+      },
+      "scope_to_approve": ["deliverables", "preparation and review work", "routine entry inclusion", "breaks and corrections", "equivalent source volume"],
+      "evidence_to_capture": ["period and cutover eligibility", "source manifest, completeness and independent tally", "start and stop times", "elapsed time in common units", "deviations and completed deliverables", "resolved discrepancies and owner and staff signoffs"],
+      "approved_protocol": null,
+      "manual_elapsed": null,
+      "app_elapsed": null,
+      "reduction_percent": null,
+      "signoffs": null,
+      "synthetic_fixture_use": "February is a reconciliation rehearsal only. Use a positive measured manual baseline and a fully captured equivalent app month for signoff."
+    },
+    "expected_figures": {
+      "february_original": {
+        "month": "2024-02", "currency": "USD", "income_total": "300.00", "expense_total": "100.00",
+        "entry_counts": { "income": 2, "expense": 4 },
+        "category_amounts": { "Travel": "60.00", "Supplies": "10.00", "=SUM(1,2)": "30.00" },
+        "week_buckets": [
+          { "start_day": 1, "end_day": 7, "income_total": "200.10", "expense_total": "39.99" },
+          { "start_day": 8, "end_day": 14, "income_total": "0.00", "expense_total": "20.01" },
+          { "start_day": 15, "end_day": 21, "income_total": "99.90", "expense_total": "0.00" },
+          { "start_day": 22, "end_day": 28, "income_total": "0.00", "expense_total": "10.00" },
+          { "start_day": 29, "end_day": 29, "income_total": "0.00", "expense_total": "30.00" }
+        ]
+      },
+      "march_income_only": {
+        "month": "2024-03", "currency": "USD", "income_total": "55.55", "expense_total": "0.00",
+        "entry_counts": { "income": 1, "expense": 0 }, "category_amounts": {}, "budget_usage": [],
+        "week_buckets": [
+          { "start_day": 1, "end_day": 7, "income_total": "55.55", "expense_total": "0.00" },
+          { "start_day": 8, "end_day": 14, "income_total": "0.00", "expense_total": "0.00" },
+          { "start_day": 15, "end_day": 21, "income_total": "0.00", "expense_total": "0.00" },
+          { "start_day": 22, "end_day": 28, "income_total": "0.00", "expense_total": "0.00" },
+          { "start_day": 29, "end_day": 31, "income_total": "0.00", "expense_total": "0.00" }
+        ]
+      },
+      "april_empty": {
+        "month": "2024-04", "currency": "USD", "income_total": "0.00", "expense_total": "0.00",
+        "entry_counts": { "income": 0, "expense": 0 }, "category_amounts": {},
+        "week_buckets": [
+          { "start_day": 1, "end_day": 7, "income_total": "0.00", "expense_total": "0.00" },
+          { "start_day": 8, "end_day": 14, "income_total": "0.00", "expense_total": "0.00" },
+          { "start_day": 15, "end_day": 21, "income_total": "0.00", "expense_total": "0.00" },
+          { "start_day": 22, "end_day": 28, "income_total": "0.00", "expense_total": "0.00" },
+          { "start_day": 29, "end_day": 30, "income_total": "0.00", "expense_total": "0.00" }
+        ]
+      },
+      "february_after_correction": {
+        "month": "2024-02", "currency": "USD", "income_total": "300.00", "expense_total": "90.00",
+        "category_amounts": { "Travel": "20.01", "Supplies": "39.99", "=SUM(1,2)": "30.00" }
+      },
+      "february_after_deletion": {
+        "month": "2024-02", "currency": "USD", "income_total": "300.00", "expense_total": "80.00",
+        "category_amounts": { "Travel": "20.01", "Supplies": "29.99", "=SUM(1,2)": "30.00" }
+      },
+      "february_after_keyboard_save": {
+        "month": "2024-02", "currency": "USD", "income_total": "300.00", "expense_total": "105.00",
+        "category_amounts": { "Travel": "60.00", "Supplies": "15.00", "=SUM(1,2)": "30.00" }
+      }
+    }
+  },
+  "fixture_records": {
+    "owner-session": {
+      "account": { "id": "f3000000000000000000000000000001", "name": "Avery Owner", "role": "owner" },
+      "test_harness": { "email": "report.owner@example.test", "status": "active" }
+    },
+    "staff-session": {
+      "account": { "id": "f3000000000000000000000000000002", "name": "Jordan Staff", "role": "staff" },
+      "test_harness": { "email": "report.staff@example.test", "status": "active" }
+    },
+    "travel": { "category": { "id": "f3000000000000000000000000000011", "name": "Travel" } },
+    "supplies": { "category": { "id": "f3000000000000000000000000000012", "name": "Supplies" } },
+    "formula-like-category": { "category": { "id": "f3000000000000000000000000000013", "name": "=SUM(1,2)" } },
+    "january-expense": {
+      "transaction": { "id": "f3000000000000000000000000000021", "type": "expense", "transaction_date": "2024-01-31", "amount": "12.34", "category_id": "f3000000000000000000000000000011", "description": "January parking", "version": 1 }
+    },
+    "february-first-receipt": {
+      "transaction": { "id": "f3000000000000000000000000000022", "type": "income", "transaction_date": "2024-02-01", "amount": "200.10", "category_id": null, "description": "Opening receipt", "version": 1 }
+    },
+    "february-rail-fare": {
+      "transaction": { "id": "f3000000000000000000000000000023", "type": "expense", "transaction_date": "2024-02-07", "amount": "39.99", "category_id": "f3000000000000000000000000000011", "description": "Rail fare", "version": 1 }
+    },
+    "february-bus-fare": {
+      "transaction": { "id": "f3000000000000000000000000000024", "type": "expense", "transaction_date": "2024-02-08", "amount": "20.01", "category_id": "f3000000000000000000000000000011", "description": "Bus fare", "version": 1 }
+    },
+    "february-second-receipt": {
+      "transaction": { "id": "f3000000000000000000000000000025", "type": "income", "transaction_date": "2024-02-15", "amount": "99.90", "category_id": null, "description": "Midmonth receipt", "version": 1 }
+    },
+    "february-paper": {
+      "transaction": { "id": "f3000000000000000000000000000026", "type": "expense", "transaction_date": "2024-02-22", "amount": "10.00", "category_id": "f3000000000000000000000000000012", "description": "Printer paper", "version": 1 }
+    },
+    "february-leap-day-expense": {
+      "transaction": { "id": "f3000000000000000000000000000027", "type": "expense", "transaction_date": "2024-02-29", "amount": "30.00", "category_id": "f3000000000000000000000000000013", "description": "Leap-day expense", "version": 1 }
+    },
+    "february-deleted-taxi": {
+      "transaction": { "id": "f3000000000000000000000000000028", "type": "expense", "transaction_date": "2024-02-12", "amount": "88.88", "category_id": "f3000000000000000000000000000011", "description": "Duplicate taxi fare", "version": 2 },
+      "test_harness": { "deleted_at": "2024-02-13T09:00:00Z" }
+    },
+    "march-receipt": {
+      "transaction": { "id": "f3000000000000000000000000000029", "type": "income", "transaction_date": "2024-03-01", "amount": "55.55", "category_id": null, "description": "March opening receipt", "version": 1 }
+    },
+    "february-limits": {
+      "budgets": [
+        { "month": "2024-02", "scope": "business", "scope_label": "Whole business", "currency": "USD", "limit": "125.00", "used": "100.00" },
+        { "month": "2024-02", "scope": "category:f3000000000000000000000000000011", "scope_label": "Travel", "currency": "USD", "limit": "75.00", "used": "60.00" }
+      ]
+    },
+    "april-limit": {
+      "budgets": [
+        { "month": "2024-04", "scope": "business", "scope_label": "Whole business", "currency": "USD", "limit": "50.00", "used": "0.00" }
+      ]
+    },
+    "april-growth-limit": {
+      "budgets": [
+        { "month": "2024-04", "scope": "business", "scope_label": "Whole business", "currency": "USD", "limit": "50.00", "used": "35.00" }
+      ]
+    },
+    "april-growth-supplies": {
+      "transaction": { "id": "f300000000000000000000000000002a", "type": "expense", "transaction_date": "2024-04-05", "amount": "35.00", "category_id": "f3000000000000000000000000000012", "description": "April supplies", "version": 1 }
+    },
+    "april-growth-first-crossing": {
+      "request": { "expected_version": 1, "amount": "40.00" },
+      "test_harness": { "actor_ref": "owner-session", "target_ref": "april-growth-supplies" }
+    },
+    "april-growth-drop": {
+      "request": { "expected_version": 2, "amount": "35.00" },
+      "test_harness": { "actor_ref": "staff-session", "target_ref": "april-growth-supplies" }
+    },
+    "april-growth-recrossing": {
+      "request": { "expected_version": 3, "amount": "40.00" },
+      "test_harness": { "actor_ref": "owner-session", "target_ref": "april-growth-supplies" }
+    },
+    "rail-correction": {
+      "request": { "expected_version": 1, "amount": "29.99", "category_id": "f3000000000000000000000000000012" },
+      "test_harness": { "actor_ref": "owner-session", "target_ref": "february-rail-fare" }
+    },
+    "paper-deletion": {
+      "request_headers": { "If-Match": "1" },
+      "test_harness": { "actor_ref": "staff-session", "target_ref": "february-paper" }
+    },
+    "keyboard-zero-expense": {
+      "request": { "type": "expense", "transaction_date": "2024-02-24", "amount": "0.00", "category_id": "f3000000000000000000000000000012", "description": "Replacement pens" }
+    },
+    "keyboard-corrected-expense": {
+      "request": { "type": "expense", "transaction_date": "2024-02-24", "amount": "5.00", "category_id": "f3000000000000000000000000000012", "description": "Replacement pens" }
+    }
+  },
+  "scenarios": {
+    "FAC-001": {
+      "A populated month reconciles across dashboard and report": {
+        "initial_record_refs": ["owner-session", "travel", "supplies", "formula-like-category", "january-expense", "february-first-receipt", "february-rail-fare", "february-bus-fare", "february-second-receipt", "february-paper", "february-leap-day-expense", "february-deleted-taxi", "march-receipt", "february-limits"],
+        "expected_figures_refs": ["february_original"]
+      },
+      "Switching months distinguishes income from no activity": {
+        "initial_record_refs": ["staff-session", "travel", "supplies", "formula-like-category", "february-first-receipt", "february-rail-fare", "february-bus-fare", "february-second-receipt", "february-paper", "february-leap-day-expense", "february-limits", "march-receipt", "april-limit"],
+        "expected_figures_refs": ["february_original", "march_income_only", "april_empty"]
+      }
+    },
+    "FAC-002": {
+      "Both roles smoke-check the current export after a correction and a deletion": {
+        "initial_record_refs": ["owner-session", "staff-session", "travel", "supplies", "formula-like-category", "february-first-receipt", "february-rail-fare", "february-bus-fare", "february-second-receipt", "february-paper", "february-leap-day-expense"],
+        "action_record_refs": ["rail-correction", "paper-deletion"],
+        "expected_figures_refs": ["february_original", "february_after_correction", "february_after_deletion"],
+        "csv_contract_check": "current_implementation_only"
+      },
+      "Both roles verify the revised February exports against the approved CSV contract": {
+        "initial_record_refs": ["owner-session", "staff-session", "travel", "supplies", "formula-like-category", "february-first-receipt", "february-rail-fare", "february-bus-fare", "february-second-receipt", "february-paper", "february-leap-day-expense"],
+        "action_record_refs": ["rail-correction", "paper-deletion"],
+        "expected_figures_refs": ["february_original", "february_after_correction", "february_after_deletion"],
+        "csv_contract_check": "formal_acceptance",
+        "required_prerequisite_tag": "approved_final_csv_contract"
+      },
+      "A signed-out or revoked session cannot download a monthly report": {
+        "initial_record_refs": ["owner-session", "staff-session", "february-first-receipt"],
+        "reporting_month": "2024-02"
+      }
+    },
+    "FAC-003": {
+      "Launch and growth trials meet timing targets and preserve reconciled results": {
+        "initial_record_refs": ["owner-session", "staff-session", "travel", "supplies", "formula-like-category", "january-expense", "february-first-receipt", "february-rail-fare", "february-bus-fare", "february-second-receipt", "february-paper", "february-leap-day-expense", "february-deleted-taxi", "march-receipt", "february-limits", "april-limit"],
+        "action_record_refs": ["rail-correction", "paper-deletion"],
+        "expected_figures_refs": ["february_original", "february_after_correction", "february_after_deletion"],
+        "workload_profiles": ["launch", "growth"],
+        "growth_probe_ref": "growth_threshold_probe"
+      }
+    },
+    "FAC-004": {
+      "Both roles complete reporting by keyboard without relying on charts": {
+        "initial_record_refs": ["owner-session", "staff-session", "travel", "supplies", "formula-like-category", "february-first-receipt", "february-rail-fare", "february-bus-fare", "february-second-receipt", "february-paper", "february-leap-day-expense", "february-limits"],
+        "action_record_refs": ["keyboard-zero-expense", "keyboard-corrected-expense"],
+        "expected_figures_refs": ["february_original", "february_after_keyboard_save"]
+      },
+      "Both roles recover from report and export errors without losing their month": {
+        "initial_record_refs": ["owner-session", "staff-session", "travel", "supplies", "formula-like-category", "february-first-receipt", "february-rail-fare", "february-bus-fare", "february-second-receipt", "february-paper", "february-leap-day-expense"],
+        "expected_figures_refs": ["february_original"]
+      }
+    },
+    "FAC-005": {
+      "Both roles sign off on equivalent timed monthly reporting work": {
+        "initial_record_refs": ["owner-session", "staff-session", "travel", "supplies", "formula-like-category", "february-first-receipt", "february-rail-fare", "february-bus-fare", "february-second-receipt", "february-paper", "february-leap-day-expense", "february-deleted-taxi"],
+        "expected_figures_refs": ["february_original"]
+      }
+    }
+  }
+}
