@@ -142,6 +142,7 @@ class Settings(BaseSettings):
     identity: IdentitySettings | None = None
     finance: FinanceSettings | None = None
     finance_writes_enabled: bool = False
+    audit_reviewer_roles: frozenset[Literal["owner", "staff"]] = frozenset()
 
     @model_validator(mode="after")
     def validate_boundaries(self) -> "Settings":

@@ -2,18 +2,21 @@
 
 import re
 from calendar import monthrange
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
 
-from sqlalchemy import Connection, Select, column, select, table
+from sqlalchemy import Connection, Date, Select, column, select, table
+from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+from . import audit
+from .access import AccountState, utc_now
 from .config import MAX_MONEY_INTEGER_DIGITS, FinanceSettings
 from .db import Database
 from .errors import ServiceUnavailable
@@ -39,6 +42,7 @@ transaction = table(
 _category = table(
     "finance_category", column("id"), column("name"), column("name_key")
 )
+_month_locks = table("finance_month_lock", column("month_start", Date()))
 FIELD_MESSAGES = {
     "type": "Choose income or expense.",
     "transaction_date": "Enter a calendar date in YYYY-MM-DD format.",
@@ -72,6 +76,43 @@ class MonthPeriod:
 
     start: date
     end: date
+
+
+@dataclass(frozen=True)
+class ExpenseScope:
+    """Identify the business month and category affected by an expense."""
+
+    month_start: date
+    category_id: str
+
+
+@dataclass(frozen=True)
+class ExpenseChange:
+    """Describe both sides of a mutation; non-expenses have no scope."""
+
+    prior: ExpenseScope | None
+    resulting: ExpenseScope | None
+
+    @property
+    def months(self) -> set[date]:
+        """Return each affected business month once."""
+        return {
+            scope.month_start for scope in (self.prior, self.resulting)
+            if scope is not None
+        }
+
+
+BudgetEvaluator = Callable[[Connection, ExpenseChange], None]
+
+
+def lock_reporting_months(
+    connection: Connection, months: Iterable[date]
+) -> None:
+    """Obtain exclusive InnoDB row locks until the caller commits."""
+    key = _month_locks.c.month_start
+    lock = mysql_insert(_month_locks).on_duplicate_key_update(month_start=key)
+    for month in sorted({value.replace(day=1) for value in months}):
+        connection.execute(lock, {"month_start": month})
 
 
 def month_period(month: str) -> MonthPeriod:
@@ -179,7 +220,6 @@ def _changes(payload: Mapping, settings: FinanceSettings) -> dict:
 
 
 def _validate_category(
-    connection: Connection,
     entry_type: TransactionType,
     category_id: str | None,
 ) -> None:
@@ -193,16 +233,30 @@ def _validate_category(
         raise invalid_field(
             "category_id", "Choose a category for this expense."
         )
-    lookup = select(_category.c.id).where(_category.c.id == category_id)
-    if connection.execute(lookup).scalar_one_or_none() is None:
-        raise invalid_field("category_id", "Choose an existing category.")
 
 
-def _current_entry(
-    connection: Connection, record_id: str, expected_version: int
+def _category_names(
+    connection: Connection, *category_ids: str | None
+) -> dict[str | None, str | None]:
+    names: dict[str | None, str | None] = {None: None}
+    fields = _category.c
+    for category_id in sorted(set(category_ids) - {None}):
+        query = select(fields.name).where(fields.id == category_id)
+        name = connection.scalar(query.with_for_update(read=True))
+        if name is None:
+            raise invalid_field("category_id", "Choose an existing category.")
+        names[category_id] = name
+    return names
+
+
+def _expected_entry(
+    connection: Connection, record_id: str, expected_version: int,
+    *, lock: bool = False,
 ) -> RowMapping:
     query = select(transaction).where(transaction.c.id == record_id)
-    row = connection.execute(query.with_for_update()).mappings().one_or_none()
+    if lock:
+        query = query.with_for_update()
+    row = connection.execute(query).mappings().one_or_none()
     if row is None:
         raise RecordError("not_found", "Transaction not found.")
     if row["deleted_at"] is not None or row["version"] != expected_version:
@@ -220,6 +274,56 @@ def _entry(row: Mapping, settings: FinanceSettings) -> dict:
     return dict(row, amount=amount)
 
 
+def _scope(entry: Mapping) -> ExpenseScope | None:
+    if entry["type"] != "expense":
+        return None
+    return ExpenseScope(
+        entry["transaction_date"].replace(day=1), entry["category_id"]
+    )
+
+
+def _planned_entry(
+    database: Database, record_id: str, expected_version: int,
+) -> RowMapping:
+    """Plan lock order without establishing the write snapshot early."""
+    with _connection(database) as connection:
+        return _expected_entry(connection, record_id, expected_version)
+
+
+def _locked_entry(
+    connection: Connection, record_id: str, expected_version: int,
+    change: ExpenseChange, changes: Mapping | None = None,
+) -> RowMapping:
+    lock_reporting_months(connection, change.months)
+    current = _expected_entry(
+        connection, record_id, expected_version, lock=True
+    )
+    resulting = _scope(dict(current, **changes)) if changes else None
+    if ExpenseChange(_scope(current), resulting) != change:
+        raise RecordError(
+            "stale_version", "Refresh transactions before trying again."
+        )
+    return current
+
+
+def _snapshot(
+    entry: Mapping, settings: FinanceSettings,
+    category_names: Mapping[str | None, str | None],
+) -> audit.AuditSnapshot:
+    return audit.AuditSnapshot.model_validate(dict(
+        _entry(entry, settings),
+        category_name=category_names[entry["category_id"]],
+    ))
+
+
+def _evaluate(
+    connection: Connection, change: ExpenseChange,
+    evaluator: BudgetEvaluator | None,
+) -> None:
+    if evaluator is not None and change.months:
+        evaluator(connection, change)
+
+
 def list_transactions(
     database: Database, settings: FinanceSettings, month: str
 ) -> list[dict]:
@@ -234,14 +338,19 @@ def list_transactions(
 
 
 def create_transaction(
-    database: Database, settings: FinanceSettings, payload: Mapping
+    database: Database, settings: FinanceSettings, payload: Mapping,
+    *, evaluator: BudgetEvaluator | None = None,
 ) -> dict:
     """Persist a new record in one command, without retrying."""
     values = _changes(payload, settings)
     values.update(id=uuid4().hex, version=1)
+    _validate_category(values["type"], values["category_id"])
+    change = ExpenseChange(None, _scope(values))
     with _connection(database, write=True) as connection:
-        _validate_category(connection, values["type"], values["category_id"])
+        lock_reporting_months(connection, change.months)
+        _category_names(connection, values["category_id"])
         connection.execute(transaction.insert().values(**values))
+        _evaluate(connection, change, evaluator)
         return _entry(values, settings)
 
 
@@ -251,29 +360,61 @@ def update_transaction(
     record_id: str,
     expected_version: int,
     payload: Mapping,
+    *,
+    actor: AccountState,
+    evaluator: BudgetEvaluator | None = None,
 ) -> dict:
-    """Lock the current version, validate merged fields, and persist it."""
+    """Atomically edit, append evidence and evaluate affected budgets."""
     changes = _changes(payload, settings)
+    planned = _planned_entry(database, record_id, expected_version)
+    merged = dict(planned, **changes)
+    _validate_category(merged["type"], merged["category_id"])
+    change = ExpenseChange(_scope(planned), _scope(merged))
     with _connection(database, write=True) as connection:
-        current = _current_entry(connection, record_id, expected_version)
+        current = _locked_entry(
+            connection, record_id, expected_version, change, changes
+        )
         changes["version"] = current["version"] + 1
         values = dict(current, **changes)
-        _validate_category(connection, values["type"], values["category_id"])
+        names = _category_names(
+            connection, current["category_id"], values["category_id"]
+        )
         update = transaction.update().where(transaction.c.id == record_id)
         connection.execute(update.values(**changes))
+        audit.append_event(
+            connection, transaction_id=record_id, actor=actor,
+            occurred_at=utc_now(), operation="edit",
+            before=_snapshot(current, settings, names),
+            after=_snapshot(values, settings, names),
+        )
+        _evaluate(connection, change, evaluator)
         return _entry(values, settings)
 
 
 def delete_transaction(
-    database: Database, record_id: str, expected_version: int, now: datetime
+    database: Database, settings: FinanceSettings, record_id: str,
+    expected_version: int, *, actor: AccountState,
+    evaluator: BudgetEvaluator | None = None,
 ) -> None:
-    """Lock and soft-delete the requested version in one command."""
+    """Atomically soft-delete, append evidence and evaluate budgets."""
+    planned = _planned_entry(database, record_id, expected_version)
+    change = ExpenseChange(_scope(planned), None)
     with _connection(database, write=True) as connection:
-        _current_entry(connection, record_id, expected_version)
+        current = _locked_entry(
+            connection, record_id, expected_version, change
+        )
+        names = _category_names(connection, current["category_id"])
+        now = utc_now()
         update = transaction.update().where(transaction.c.id == record_id)
         connection.execute(update.values(
             deleted_at=now, version=expected_version + 1
         ))
+        audit.append_event(
+            connection, transaction_id=record_id, actor=actor,
+            occurred_at=now, operation="delete",
+            before=_snapshot(current, settings, names), after=None,
+        )
+        _evaluate(connection, change, evaluator)
 
 
 def list_categories(database: Database) -> list[RowMapping]:
