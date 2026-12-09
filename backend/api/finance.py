@@ -4,7 +4,7 @@ import re
 from calendar import monthrange
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from typing import Literal
@@ -39,7 +39,7 @@ transaction = table(
     column("deleted_at"),
 )
 
-_category = table(
+category = table(
     "finance_category", column("id"), column("name"), column("name_key")
 )
 _month_locks = table("finance_month_lock", column("month_start", Date()))
@@ -47,6 +47,8 @@ FIELD_MESSAGES = {
     "type": "Choose income or expense.",
     "transaction_date": "Enter a calendar date in YYYY-MM-DD format.",
     "amount": "Enter a positive decimal string at the configured precision.",
+    "limit": "Enter a positive decimal string at the configured precision.",
+    "scope": "Choose the business or an existing expense category.",
     "category_id": "Choose a valid expense category.",
     "description": "Enter no more than 2000 characters.",
     "expected_version": "Provide a positive integer record version.",
@@ -92,6 +94,8 @@ class ExpenseChange:
 
     prior: ExpenseScope | None
     resulting: ExpenseScope | None
+    prior_amount: Decimal = field(default=Decimal(0), compare=False)
+    resulting_amount: Decimal = field(default=Decimal(0), compare=False)
 
     @property
     def months(self) -> set[date]:
@@ -167,9 +171,10 @@ def active_entries(
 
 
 @contextmanager
-def _connection(
+def finance_connection(
     database: Database, *, write: bool = False
 ) -> Iterator[Connection]:
+    """Use one finance command or a pinned read snapshot."""
     try:
         lease = database.command() if write else database.read_snapshot()
         with lease as connection:
@@ -239,7 +244,7 @@ def _category_names(
     connection: Connection, *category_ids: str | None
 ) -> dict[str | None, str | None]:
     names: dict[str | None, str | None] = {None: None}
-    fields = _category.c
+    fields = category.c
     for category_id in sorted(set(category_ids) - {None}):
         query = select(fields.name).where(fields.id == category_id)
         name = connection.scalar(query.with_for_update(read=True))
@@ -282,11 +287,26 @@ def _scope(entry: Mapping) -> ExpenseScope | None:
     )
 
 
+def _expense_change(
+    prior: Mapping | None, resulting: Mapping | None,
+) -> ExpenseChange:
+    prior_scope = _scope(prior) if prior is not None else None
+    resulting_scope = _scope(resulting) if resulting is not None else None
+    return ExpenseChange(
+        prior_scope,
+        resulting_scope,
+        prior_amount=prior["amount"] if prior_scope else Decimal(0),
+        resulting_amount=(
+            resulting["amount"] if resulting_scope else Decimal(0)
+        ),
+    )
+
+
 def _planned_entry(
     database: Database, record_id: str, expected_version: int,
 ) -> RowMapping:
     """Plan lock order without establishing the write snapshot early."""
-    with _connection(database) as connection:
+    with finance_connection(database) as connection:
         return _expected_entry(connection, record_id, expected_version)
 
 
@@ -298,8 +318,8 @@ def _locked_entry(
     current = _expected_entry(
         connection, record_id, expected_version, lock=True
     )
-    resulting = _scope(dict(current, **changes)) if changes else None
-    if ExpenseChange(_scope(current), resulting) != change:
+    resulting = dict(current, **changes) if changes else None
+    if _expense_change(current, resulting) != change:
         raise RecordError(
             "stale_version", "Refresh transactions before trying again."
         )
@@ -332,7 +352,7 @@ def list_transactions(
         period = month_period(month)
     except ValueError:
         raise invalid_field("month") from None
-    with _connection(database) as connection:
+    with finance_connection(database) as connection:
         rows = connection.execute(active_entries(period)).mappings()
         return [_entry(row, settings) for row in rows]
 
@@ -345,8 +365,8 @@ def create_transaction(
     values = _changes(payload, settings)
     values.update(id=uuid4().hex, version=1)
     _validate_category(values["type"], values["category_id"])
-    change = ExpenseChange(None, _scope(values))
-    with _connection(database, write=True) as connection:
+    change = _expense_change(None, values)
+    with finance_connection(database, write=True) as connection:
         lock_reporting_months(connection, change.months)
         _category_names(connection, values["category_id"])
         connection.execute(transaction.insert().values(**values))
@@ -369,8 +389,8 @@ def update_transaction(
     planned = _planned_entry(database, record_id, expected_version)
     merged = dict(planned, **changes)
     _validate_category(merged["type"], merged["category_id"])
-    change = ExpenseChange(_scope(planned), _scope(merged))
-    with _connection(database, write=True) as connection:
+    change = _expense_change(planned, merged)
+    with finance_connection(database, write=True) as connection:
         current = _locked_entry(
             connection, record_id, expected_version, change, changes
         )
@@ -387,7 +407,7 @@ def update_transaction(
             before=_snapshot(current, settings, names),
             after=_snapshot(values, settings, names),
         )
-        _evaluate(connection, change, evaluator)
+        _evaluate(connection, _expense_change(current, values), evaluator)
         return _entry(values, settings)
 
 
@@ -398,8 +418,8 @@ def delete_transaction(
 ) -> None:
     """Atomically soft-delete, append evidence and evaluate budgets."""
     planned = _planned_entry(database, record_id, expected_version)
-    change = ExpenseChange(_scope(planned), None)
-    with _connection(database, write=True) as connection:
+    change = _expense_change(planned, None)
+    with finance_connection(database, write=True) as connection:
         current = _locked_entry(
             connection, record_id, expected_version, change
         )
@@ -414,13 +434,13 @@ def delete_transaction(
             occurred_at=now, operation="delete",
             before=_snapshot(current, settings, names), after=None,
         )
-        _evaluate(connection, change, evaluator)
+        _evaluate(connection, _expense_change(current, None), evaluator)
 
 
 def list_categories(database: Database) -> list[RowMapping]:
     """Read shared categories in database comparison order."""
-    fields = _category.c
-    with _connection(database) as connection:
+    fields = category.c
+    with finance_connection(database) as connection:
         query = select(fields.id, fields.name).order_by(fields.name_key)
         return list(connection.execute(query).mappings())
 
@@ -431,17 +451,17 @@ def save_category(
     """Create or rename a category without changing its allocation key."""
     _validate_text(name, "name")
     category_id = uuid4().hex if record_id is None else record_id
-    with _connection(database, write=True) as connection:
+    with finance_connection(database, write=True) as connection:
         try:
             if record_id is None:
                 connection.execute(
-                    _category.insert().values(
+                    category.insert().values(
                         id=category_id, name=name
                     )
                 )
             else:
                 result = connection.execute(
-                    _category.update().where(_category.c.id == category_id)
+                    category.update().where(category.c.id == category_id)
                     .values(name=name)
                 )
                 if not result.rowcount:

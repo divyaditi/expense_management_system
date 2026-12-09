@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 from datetime import UTC, date, timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from os import getenv
 from pathlib import Path
 from secrets import token_urlsafe
@@ -77,6 +77,22 @@ class SQLiteRecordDatabase(Database):
             yield connection
 
 
+class SQLiteDecimalSum:
+    """Emulate MySQL's exact SUM for the fixture's text money values."""
+
+    def __init__(self):
+        self.total = Decimal(0)
+
+    def step(self, amount):
+        """Accumulate one exact decimal expense amount."""
+        with localcontext(prec=72):
+            self.total += Decimal(amount)
+
+    def finalize(self):
+        """Return text to avoid the SQLite adapter's float conversion."""
+        return str(self.total)
+
+
 @pytest.fixture
 def sqlite_record_engine(tmp_path):
     """Exercise shared record queries locally without approximating money."""
@@ -86,13 +102,16 @@ def sqlite_record_engine(tmp_path):
 
     @event.listens_for(engine, "connect")
     def install_record_row_factory(connection, _record):
+        connection.create_aggregate("sum", 1, SQLiteDecimalSum)
         converters = {
             "amount": Decimal, "transaction_date": date.fromisoformat,
+            "spending_limit": Decimal, "used": Decimal,
         }
 
         def decode_row(cursor, row):
             return tuple(
-                converters[key](value) if key in converters else value
+                converters[key](value)
+                if value is not None and key in converters else value
                 for (key, *_), value in zip(
                     cursor.description, row, strict=True
                 )
@@ -145,6 +164,20 @@ def sqlite_record_engine(tmp_path):
                     "transaction_id TEXT, actor_id TEXT, actor_name TEXT, "
                     "occurred_at DATETIME, operation TEXT, "
                     "before_snapshot JSON, after_snapshot JSON)"
+                ),
+                (
+                    "CREATE TABLE finance_budget (id TEXT PRIMARY KEY, "
+                    "month_start DATE, category_id TEXT, spending_limit TEXT, "
+                    "scope_key TEXT AS (coalesce('category:' || category_id, "
+                    "'business')) STORED, UNIQUE (month_start, scope_key))"
+                ),
+                (
+                    "CREATE TABLE finance_budget_event (id TEXT PRIMARY KEY, "
+                    "month_start DATE, category_id TEXT, threshold INTEGER, "
+                    "occurred_at DATETIME, "
+                    "scope_key TEXT AS (coalesce('category:' || category_id, "
+                    "'business')) STORED, "
+                    "UNIQUE (month_start, scope_key, threshold))"
                 ),
             ):
                 connection.exec_driver_sql(ddl)

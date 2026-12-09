@@ -43,7 +43,7 @@ prepare_backend() (
 ) 9>"$runtime/backend-install.lock"
 
 case "$1" in
-  api|identity|records)
+  api|identity|records|budgets)
     export PYTHONDONTWRITEBYTECODE=1
     prepare_backend &
     backend_setup=$!
@@ -54,6 +54,14 @@ case "$1" in
     trap - EXIT
     for name in ${!EXPENSE_@}; do unset "$name"; done
     export EXPENSE_ENVIRONMENT=local
+    if [[ "$1" == budgets ]]; then
+      export E2E_BUDGETS_ORIGIN="https://127.0.0.1:$2"
+      openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 2 -subj '/CN=127.0.0.1' \
+        -addext 'subjectAltName=IP:127.0.0.1' -keyout "$runtime/budgets.key" \
+        -out "$runtime/budgets.crt" 2>"$runtime/budgets-cert.log"
+      exec "$runtime/venv/bin/python" -m uvicorn --app-dir "$e2e_root/support" budgets_api:create_app --factory \
+        --host 127.0.0.1 --port "$2" --ssl-keyfile "$runtime/budgets.key" --ssl-certfile "$runtime/budgets.crt"
+    fi
     if [[ "$1" == records ]]; then
       export E2E_RECORDS_ORIGIN="https://127.0.0.1:$2"
       openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 2 -subj '/CN=127.0.0.1' \

@@ -2,11 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ErrorBoundary } from 'react-error-boundary';
 import { createApiClient, getSession } from './api/client.js';
-import { currentReportingMonth } from './components/MonthSelector.jsx';
 import { ErrorState, LiveStatus, PageHeading } from './components/Primitives.jsx';
 import Workspace from './components/Workspace.jsx';
 import Auth from './pages/account/Auth.jsx';
 import StaffAccess from './pages/account/StaffAccess.jsx';
+import Alerts from './pages/budgets/Alerts.jsx';
+import Budgets from './pages/budgets/Budgets.jsx';
 import AuditHistory from './pages/records/AuditHistory.jsx';
 import Categories from './pages/records/Categories.jsx';
 import Transactions from './pages/records/Transactions.jsx';
@@ -20,7 +21,10 @@ const TRANSACTIONS_ROUTE = { path: '/transactions', title: 'Transactions' };
 const CATEGORIES_ROUTE = { path: '/categories', title: 'Categories' };
 const AUDIT_CAPABILITY_URL = '/api/v1/transaction-audit/capability';
 const AUDIT_ROUTE = { path: '/audit', title: 'Audit history' };
+const BUDGETS_ROUTE = { path: '/budgets', title: 'Budgets' };
+const ALERTS_ROUTE = { path: '/alerts', title: 'Budget alerts' };
 const GENERAL_GROUP = { label: 'General', routes: [HOME_ROUTE] };
+const BUDGET_GROUP = { label: 'Planning', routes: [BUDGETS_ROUTE, ALERTS_ROUTE] };
 const OWNER_GROUP = { label: 'Administration', routes: [STAFF_ROUTE] };
 
 function RouteError({ resetErrorBoundary }) {
@@ -44,12 +48,13 @@ export default function App({ initialRoute }) {
   const [session, setSession] = useState(() => ({
     status: PUBLIC_ROUTES.has(initialRoute.path) ? 'anonymous' : 'checking',
   }));
-  const [month, setMonth] = useState(currentReportingMonth);
+  const [selectedMonth, setMonth] = useState(null);
   const [recordsRevision, setRecordsRevision] = useState(0);
   const [reviewerCheck, setReviewerCheck] = useState(null);
   const [reviewerRetry, setReviewerRetry] = useState(0);
   const isPublic = PUBLIC_ROUTES.has(path);
   const { status, context, notice, error } = session;
+  const month = selectedMonth ?? context?.reporting_month;
   const request = useMemo(() => createApiClient({
     getCsrfToken: () => context?.csrf_token,
     onSessionExpired: () => setSession((current) => (
@@ -159,6 +164,7 @@ export default function App({ initialRoute }) {
   }
 
   function signedIn(result) {
+    setMonth(null);
     setSession({ status: 'active', context: result });
     replaceRoute(HOME_ROUTE.path);
   }
@@ -209,7 +215,7 @@ export default function App({ initialRoute }) {
   if (reviewer?.allowed) {
     recordRoutes.push(AUDIT_ROUTE);
   }
-  const groups = [GENERAL_GROUP, { label: 'Records', routes: recordRoutes }];
+  const groups = [GENERAL_GROUP, { label: 'Records', routes: recordRoutes }, BUDGET_GROUP];
   if (isOwner) {
     groups.push(OWNER_GROUP);
   }
@@ -223,11 +229,22 @@ export default function App({ initialRoute }) {
     );
   } else if (route === STAFF_ROUTE) {
     content = <StaffAccess request={request} />;
+  } else if (!month && (route === TRANSACTIONS_ROUTE || route === BUDGETS_ROUTE)) {
+    content = (
+      <ErrorState title="Reporting month unavailable">
+        Business reporting is not configured.
+      </ErrorState>
+    );
   } else if (route === TRANSACTIONS_ROUTE) {
     content = <Transactions request={request} month={month} onMonthChange={setMonth}
       revision={recordsRevision} onRecordsChanged={recordsChanged} />;
   } else if (route === CATEGORIES_ROUTE) {
     content = <Categories request={request} revision={recordsRevision} onRecordsChanged={recordsChanged} />;
+  } else if (route === BUDGETS_ROUTE) {
+    content = <Budgets request={request} month={month} onMonthChange={setMonth}
+      revision={recordsRevision} onRecordsChanged={recordsChanged} />;
+  } else if (route === ALERTS_ROUTE) {
+    content = <Alerts request={request} revision={recordsRevision} />;
   } else if (route === AUDIT_ROUTE) {
     content = <AuditHistory request={request} revision={recordsRevision} />;
   } else if (path === AUDIT_ROUTE.path) {
