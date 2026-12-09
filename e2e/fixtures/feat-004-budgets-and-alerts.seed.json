@@ -1,0 +1,228 @@
+{
+  "test_harness": {
+    "environment": "disposable_mysql_with_same_origin_https",
+    "reset_state_between_scenarios": true,
+    "session_refs": ["owner-session", "staff-session"],
+    "common_record_refs": ["travel", "supplies"],
+    "session_setup": "Issue real sessions for synthetic accounts in separate browser contexts; do not seed credentials, cookies or tokens from this file.",
+    "record_setup": "Load only the common and scenario initial records before sign-in, with empty audit history. Map budget snapshots to stored limits, ignoring derived usage. Load old notifications only when listed. Submit request records during the journey and resolve the generated IDs and confirmed versions before updating them.",
+    "finance": {
+      "currency": "USD", "precision": 2, "timezone": "UTC",
+      "calendar": "calendar_month", "cutover_date": "2030-04-01"
+    },
+    "finance_approval": "The synthetic configuration is not a launch approval of OQ-002 or ARC-OQ-006.",
+    "reporting_months": ["2030-04", "2030-05", "2030-06"],
+    "clock": {
+      "may_start": "2030-05-03T09:00:00Z", "may_first_save": "2030-05-03T10:00:00Z",
+      "may_second_save": "2030-05-03T10:05:00Z", "june_start": "2030-06-03T09:00:00Z",
+      "june_crossing": "2030-06-03T10:00:00Z"
+    },
+    "clock_setup": "Use the start time for the scenario's current month. Advance to the named save checkpoints for the exact May thresholds and June direct crossings; other actions can share the current checkpoint.",
+    "observation": "Check the first completed fresh read after confirmation or failure, not a fixed sleep. Compare alert sets by month, scope and threshold, ignoring order when timestamps tie. To check preservation, also compare the original IDs and timestamps.",
+    "prerequisites_by_tag": {
+      "observed_mail_delivery": "Verify an authorized test-only mail sink and attempt counter with a positive control, then clear or snapshot both before the budget journey, after identity setup.",
+      "controlled_mysql_concurrency": "Use disposable MySQL with transactional tables, a test-only write barrier and authorized lock-wait observation. Sequential requests do not satisfy this prerequisite.",
+      "controlled_event_failure": "Use an authorized fixture-only event-insert fault and an independent read of committed audit evidence in disposable MySQL. This does not approve public audit reviewer access."
+    },
+    "missing_prerequisite_result": "pending_not_passed",
+    "pending_policy_gates": {
+      "ARC-OQ-009": "Creation against spending already at a threshold, budget removal and per-user notification read state require approved rules and remain pending, not passed."
+    },
+    "controls": {
+      "mail_observation": {
+        "expected_delivery_attempt_delta": 0, "expected_mailbox_message_delta": 0,
+        "observe_through": "Both roles' first completed fresh alert reads after the threshold-crossing expense save or budget limit edit."
+      },
+      "overlapping_expense_writes": {
+        "first_actor_ref": "owner-session", "first_request_ref": "travel-cent",
+        "second_actor_ref": "staff-session", "second_request_ref": "travel-twenty",
+        "repeat_in_reverse_order_in_fresh_schema": true,
+        "coordination": "Pause the first save after it acquires the May month lock. Start the second save and observe it waiting on the same lock before releasing the first. Confirm both writes before checking their combined effects."
+      },
+      "event_insert_failure": {
+        "actor_ref": "staff-session", "target_ref": "may-near-threshold", "request_ref": "raise-fare",
+        "reject_threshold": 100,
+        "fault": "Reject the May 100% event insert after a May 80% event is staged in the same transaction. Observe the staged insert with test-only instrumentation and remove the failure before retrying the same edit.",
+        "audit_after_failure": { "matching_edit_count": 0 },
+        "audit_after_retry": {
+          "matching_edit_count": 1, "operation": "edit",
+          "before": { "amount": "79.99", "version": 1 },
+          "after": { "amount": "100.00", "version": 2 }
+        }
+      }
+    }
+  },
+  "fixture_records": {
+    "owner-session": {
+      "account": { "id": "f4000000000000000000000000000001", "name": "Morgan Owner", "role": "owner" },
+      "test_harness": { "email": "budget.owner@example.test", "status": "active" }
+    },
+    "staff-session": {
+      "account": { "id": "f4000000000000000000000000000002", "name": "Riley Staff", "role": "staff" },
+      "test_harness": { "email": "budget.staff@example.test", "status": "active" }
+    },
+    "travel": { "category": { "id": "f4000000000000000000000000000011", "name": "Travel" } },
+    "supplies": { "category": { "id": "f4000000000000000000000000000012", "name": "Supplies" } },
+    "april-budgets": { "budgets": [
+      { "month": "2030-04", "scope": "business", "scope_label": "Whole business", "currency": "USD", "limit": "100.00", "used": "10.00" },
+      { "month": "2030-04", "scope": "category:f4000000000000000000000000000012", "scope_label": "Supplies", "currency": "USD", "limit": "100.00", "used": "10.00" }
+    ] },
+    "may-usage-budgets": { "budgets": [
+      { "month": "2030-05", "scope": "business", "scope_label": "Whole business", "currency": "USD", "limit": "100.00", "used": "50.00" },
+      { "month": "2030-05", "scope": "category:f4000000000000000000000000000011", "scope_label": "Travel", "currency": "USD", "limit": "100.00", "used": "30.00" },
+      { "month": "2030-05", "scope": "category:f4000000000000000000000000000012", "scope_label": "Supplies", "currency": "USD", "limit": "100.00", "used": "20.00" }
+    ] },
+    "may-threshold-budgets": { "budgets": [
+      { "month": "2030-05", "scope": "business", "scope_label": "Whole business", "currency": "USD", "limit": "100.00", "used": "79.99" },
+      { "month": "2030-05", "scope": "category:f4000000000000000000000000000011", "scope_label": "Travel", "currency": "USD", "limit": "100.00", "used": "79.99" }
+    ] },
+    "may-empty-supplies-budget": { "budgets": [
+      { "month": "2030-05", "scope": "category:f4000000000000000000000000000012", "scope_label": "Supplies", "currency": "USD", "limit": "100.00", "used": "0.00" }
+    ] },
+    "may-at-limit-budgets": { "budgets": [
+      { "month": "2030-05", "scope": "business", "scope_label": "Whole business", "currency": "USD", "limit": "100.00", "used": "100.00" },
+      { "month": "2030-05", "scope": "category:f4000000000000000000000000000011", "scope_label": "Travel", "currency": "USD", "limit": "100.00", "used": "100.00" }
+    ] },
+    "june-empty-budgets": { "budgets": [
+      { "month": "2030-06", "scope": "business", "scope_label": "Whole business", "currency": "USD", "limit": "100.00", "used": "0.00" },
+      { "month": "2030-06", "scope": "category:f4000000000000000000000000000011", "scope_label": "Travel", "currency": "USD", "limit": "100.00", "used": "0.00" }
+    ] },
+    "set-limit": { "budget_request": { "limit": "100.00", "create_only": true } },
+    "set-limit-at-150": { "budget_request": { "limit": "150.00", "create_only": true } },
+    "invalid-limit": { "budget_request": { "limit": "0.00", "create_only": true } },
+    "edit-business-limit": { "budget_request": { "limit": "120.00" } },
+    "edit-travel-limit": { "budget_request": { "limit": "110.00" } },
+    "raise-limit": { "budget_request": { "limit": "150.00" } },
+    "restore-limit": { "budget_request": { "limit": "100.00" } },
+    "april-supplies": { "transaction": {
+      "id": "f4000000000000000000000000000021", "type": "expense", "transaction_date": "2030-04-30",
+      "amount": "10.00", "category_id": "f4000000000000000000000000000012", "description": "Printer paper", "version": 1
+    } },
+    "may-train-fare": { "transaction": {
+      "id": "f4000000000000000000000000000022", "type": "expense", "transaction_date": "2030-05-01",
+      "amount": "30.00", "category_id": "f4000000000000000000000000000011", "description": "Train fare", "version": 1
+    } },
+    "may-supplies": { "transaction": {
+      "id": "f4000000000000000000000000000023", "type": "expense", "transaction_date": "2030-05-02",
+      "amount": "20.00", "category_id": "f4000000000000000000000000000012", "description": "Ink refill", "version": 1
+    } },
+    "may-income": { "transaction": {
+      "id": "f4000000000000000000000000000024", "type": "income", "transaction_date": "2030-05-02",
+      "amount": "500.00", "category_id": null, "description": "May retainer", "version": 1
+    } },
+    "may-deleted-travel": {
+      "transaction": {
+        "id": "f4000000000000000000000000000025", "type": "expense", "transaction_date": "2030-05-02",
+        "amount": "70.00", "category_id": "f4000000000000000000000000000011", "description": "Cancelled taxi", "version": 2
+      },
+      "test_harness": { "deleted_at": "2030-05-02T12:00:00Z" }
+    },
+    "may-near-threshold": { "transaction": {
+      "id": "f4000000000000000000000000000026", "type": "expense", "transaction_date": "2030-05-02",
+      "amount": "79.99", "category_id": "f4000000000000000000000000000011", "description": "Travel fare", "version": 1
+    } },
+    "may-at-limit": { "transaction": {
+      "id": "f4000000000000000000000000000027", "type": "expense", "transaction_date": "2030-05-02",
+      "amount": "100.00", "category_id": "f4000000000000000000000000000011", "description": "Rail pass", "version": 1
+    } },
+    "edit-train-fare": { "transaction_update": { "expected_version": 1, "amount": "45.00" } },
+    "move-train-fare-to-supplies": { "transaction_update": { "expected_version": 2, "category_id": "f4000000000000000000000000000012" } },
+    "move-train-fare-to-april": { "transaction_update": { "expected_version": 3, "transaction_date": "2030-04-30" } },
+    "delete-train-fare": { "request_headers": { "If-Match": "4" } },
+    "travel-cent": { "transaction_request": {
+      "type": "expense", "transaction_date": "2030-05-03", "amount": "0.01",
+      "category_id": "f4000000000000000000000000000011", "description": "Fare adjustment"
+    } },
+    "travel-twenty": { "transaction_request": {
+      "type": "expense", "transaction_date": "2030-05-03", "amount": "20.00",
+      "category_id": "f4000000000000000000000000000011", "description": "Station transfer"
+    } },
+    "supplies-cent": { "transaction_request": {
+      "type": "expense", "transaction_date": "2030-05-03", "amount": "0.01",
+      "category_id": "f4000000000000000000000000000012", "description": "Receipt adjustment"
+    } },
+    "move-cent-to-travel": { "transaction_update": { "expected_version": 1, "category_id": "f4000000000000000000000000000011" } },
+    "june-direct-crossing": { "transaction_request": {
+      "type": "expense", "transaction_date": "2030-06-03", "amount": "100.00",
+      "category_id": "f4000000000000000000000000000011", "description": "June rail pass"
+    } },
+    "lower-rail-pass": { "transaction_update": { "expected_version": 1, "amount": "79.99" } },
+    "restore-rail-pass": { "transaction_update": { "expected_version": 2, "amount": "100.00" } },
+    "raise-fare": { "transaction_update": { "expected_version": 1, "amount": "100.00" } },
+    "may-business-warning": { "notification": {
+      "id": "f4000000000000000000000000000031", "scope": "business", "scope_label": "Whole business",
+      "month": "2030-05", "threshold": 80, "occurred_at": "2030-05-02T10:00:00Z"
+    } },
+    "may-travel-warning": { "notification": {
+      "id": "f4000000000000000000000000000032", "scope": "category:f4000000000000000000000000000011", "scope_label": "Travel",
+      "month": "2030-05", "threshold": 80, "occurred_at": "2030-05-02T10:00:00Z"
+    } },
+    "may-business-limit-alert": { "notification": {
+      "id": "f4000000000000000000000000000033", "scope": "business", "scope_label": "Whole business",
+      "month": "2030-05", "threshold": 100, "occurred_at": "2030-05-02T10:05:00Z"
+    } },
+    "may-travel-limit-alert": { "notification": {
+      "id": "f4000000000000000000000000000034", "scope": "category:f4000000000000000000000000000011", "scope_label": "Travel",
+      "month": "2030-05", "threshold": 100, "occurred_at": "2030-05-02T10:05:00Z"
+    } }
+  },
+  "scenarios": {
+    "FAC-001": [
+      "owner-session", "staff-session", "travel", "supplies", "set-limit", "edit-business-limit", "edit-travel-limit", "invalid-limit",
+      "april-budgets", "may-usage-budgets", "april-supplies", "may-train-fare", "may-supplies", "may-income", "may-deleted-travel",
+      "edit-train-fare", "move-train-fare-to-supplies", "move-train-fare-to-april", "delete-train-fare"
+    ],
+    "FAC-002": [
+      "owner-session", "staff-session", "travel", "supplies", "may-threshold-budgets", "may-empty-supplies-budget",
+      "may-near-threshold", "travel-cent", "travel-twenty", "supplies-cent", "move-cent-to-travel",
+      "set-limit", "edit-business-limit", "restore-limit", "june-direct-crossing", "set-limit-at-150"
+    ],
+    "FAC-003": [
+      "owner-session", "staff-session", "travel", "supplies", "may-at-limit-budgets", "may-at-limit", "june-empty-budgets",
+      "june-direct-crossing", "may-business-warning", "may-travel-warning", "may-business-limit-alert", "may-travel-limit-alert",
+      "lower-rail-pass", "restore-rail-pass", "raise-limit", "restore-limit", "may-threshold-budgets",
+      "may-near-threshold", "travel-cent", "travel-twenty", "raise-fare"
+    ]
+  },
+  "scenario_setup": {
+    "Staff can edit both limits set by the owner": {
+      "initial_record_refs": [], "request_refs": ["set-limit", "edit-business-limit", "edit-travel-limit"]
+    },
+    "The owner can edit both limits set by staff": {
+      "initial_record_refs": [], "request_refs": ["set-limit", "edit-travel-limit", "edit-business-limit"]
+    },
+    "Editing, moving and deleting an expense updates only affected usage": {
+      "initial_record_refs": ["april-budgets", "may-usage-budgets", "april-supplies", "may-train-fare", "may-supplies", "may-income", "may-deleted-travel"],
+      "request_refs": ["edit-train-fare", "move-train-fare-to-supplies", "move-train-fare-to-april", "delete-train-fare"]
+    },
+    "A keyboard user can correct an invalid budget limit": {
+      "initial_record_refs": [], "request_refs": ["invalid-limit", "set-limit"]
+    },
+    "Both roles see distinct warnings and limit alerts at the exact thresholds": {
+      "initial_record_refs": ["may-threshold-budgets", "may-near-threshold"], "request_refs": ["travel-cent", "travel-twenty"]
+    },
+    "Reaching the business threshold does not warn for a category below it": {
+      "initial_record_refs": ["may-threshold-budgets", "may-empty-supplies-budget", "may-near-threshold"], "request_refs": ["supplies-cent", "move-cent-to-travel"]
+    },
+    "Budget workflows produce in-app alerts but never email": {
+      "initial_record_refs": [], "request_refs": ["set-limit", "edit-business-limit", "restore-limit", "june-direct-crossing"], "control": "mail_observation"
+    },
+    "Lowering a budget limit triggers in-app alerts without sending email": {
+      "initial_record_refs": [], "request_refs": ["set-limit-at-150", "june-direct-crossing", "restore-limit"], "control": "mail_observation"
+    },
+    "A direct jump records both thresholds in each scope for the new month": {
+      "initial_record_refs": ["may-at-limit-budgets", "may-at-limit", "may-business-warning", "may-travel-warning", "may-business-limit-alert", "may-travel-limit-alert", "june-empty-budgets"],
+      "request_refs": ["june-direct-crossing"]
+    },
+    "Spending and limit recrossings preserve the original alerts": {
+      "initial_record_refs": ["may-at-limit-budgets", "may-at-limit", "may-business-warning", "may-travel-warning", "may-business-limit-alert", "may-travel-limit-alert"],
+      "request_refs": ["lower-rail-pass", "restore-rail-pass", "raise-limit", "restore-limit"]
+    },
+    "Overlapping expense saves cannot duplicate a threshold alert": {
+      "initial_record_refs": ["may-threshold-budgets", "may-near-threshold"], "request_refs": ["travel-cent", "travel-twenty"], "control": "overlapping_expense_writes"
+    },
+    "A failed limit alert rolls back the expense edit and its audit evidence": {
+      "initial_record_refs": ["may-threshold-budgets", "may-near-threshold"], "request_refs": ["raise-fare"], "control": "event_insert_failure"
+    }
+  }
+}
