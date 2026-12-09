@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
@@ -25,6 +26,14 @@ _client_errors = {
     409: ("conflict", "The request conflicts with the current state."),
     422: ("invalid_input", "Request input is invalid."),
 }
+
+
+class ErrorResponse(BaseModel):
+    """Describe the public API error envelope."""
+
+    code: str
+    message: str
+    request_id: str
 
 
 class ServiceUnavailable(Exception):

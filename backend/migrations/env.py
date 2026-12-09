@@ -31,7 +31,12 @@ def migrate(connection: Connection) -> None:
 
 
 def migrate_online() -> None:
-    """Connect to MySQL for the duration of the deployment command."""
+    """Use a supplied connection or connect with deployment settings."""
+    supplied_connection = context.config.attributes.get("connection")
+    if supplied_connection is not None:
+        migrate(supplied_connection)
+        return
+
     settings = MigrationSettings()
     require_managed_database(settings.environment, settings.migration_database)
     engine = create_mysql_engine(

@@ -49,6 +49,33 @@ API docs are off by default; `EXPENSE_DOCS_ENABLED=true` enables them.
   assigns a fresh `X-Request-ID`; internal code can use `api.errors.request_id`
   to correlate with the structured request completion event.
 
+## Identity
+
+- Apply the `001_identity` revision before configuring authentication.
+  Roll back the application without dropping the additive identity tables;
+  downgrading this revision deletes all identities and credentials.
+- Set `EXPENSE_IDENTITY__ORIGIN` to the public HTTPS origin and inject a
+  unique, high-entropy `EXPENSE_IDENTITY__SIGNING_KEY` (at least 32 bytes)
+  per environment. Set `EXPENSE_IDENTITY__SESSION_TTL_SECONDS` to the
+  approved lifetime; it has no default. Without these settings the identity
+  routes cannot create or accept sessions. Use the approved operator
+  workflow for owner provisioning; there is no registration endpoint.
+- For browser sign-in, send JSON with a matching `Origin`. Keep the
+  returned CSRF token in application memory and pass it as `X-CSRF-Token`
+  for authenticated mutations. `GET /api/v1/auth/session` restores the
+  account and CSRF context on reload. Browsers manage the JWT cookie.
+- Protected router dependencies are `api.access.CurrentSession` for active
+  accounts and `api.access.OwnerSession` for owner-only actions. Any future
+  invitation or password-reset write must lock the account row before
+  mutating its links or sessions, using the same lock order as revocation.
+
+The MySQL identity integration case is opt-in. Set
+`EXPENSE_TEST_MYSQL_URL` to a `mysql+pymysql` URL with no database name on a
+**disposable test server**. The test principal needs permission to create
+and drop its generated schema and create triggers. The case applies
+`001_identity`, exercises revocation over separate connections, and drops
+only its generated schema. Without the URL, the case is skipped.
+
 ## Release runbook
 
 1. From `backend/`, create a revision with `alembic revision -m "description"`.

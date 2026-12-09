@@ -9,6 +9,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    HttpUrl,
     SecretStr,
     StringConstraints,
     field_validator,
@@ -59,6 +60,36 @@ class FinanceSettings(BaseModel):
         return value
 
 
+class IdentitySettings(BaseModel):
+    """Hold operator-approved session settings for one HTTPS origin."""
+
+    model_config = ConfigDict(hide_input_in_errors=True, frozen=True)
+
+    origin: HttpUrl
+    signing_key: SecretStr = Field(min_length=32)
+    session_ttl_seconds: int = Field(gt=0, le=2_147_483_647)
+
+    @field_validator("origin")
+    @classmethod
+    def validate_origin(cls, value: HttpUrl) -> HttpUrl:
+        """Require an HTTPS origin, not an arbitrary URL."""
+        if (
+            value.scheme != "https"
+            or value.path != "/"
+            or value.username is not None
+            or value.password is not None
+            or value.query is not None
+            or value.fragment is not None
+        ):
+            raise ValueError("Identity requires a bare HTTPS origin.")
+        return value
+
+    @property
+    def browser_origin(self) -> str:
+        """Return the serialized origin that browser requests use."""
+        return str(self.origin).removesuffix("/")
+
+
 class Settings(BaseSettings):
     """Read server settings from environment variables."""
 
@@ -74,6 +105,7 @@ class Settings(BaseSettings):
     pool_size: int = Field(default=5, ge=1, le=20)
     pool_timeout: float = Field(default=5, gt=0, le=30)
     docs_enabled: bool = False
+    identity: IdentitySettings | None = None
     finance: FinanceSettings | None = None
     finance_writes_enabled: bool = False
 
