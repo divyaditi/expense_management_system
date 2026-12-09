@@ -35,9 +35,16 @@ class DeliveryOutcome(StrEnum):
 class ManagedEmailAdapter:
     """Send one transmission, without redirects or automatic retries."""
 
-    def __init__(self, settings: IdentityEmailSettings, origin: str) -> None:
+    def __init__(
+        self,
+        settings: IdentityEmailSettings,
+        origin: str,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
         self.settings = settings
         self.origin = origin
+        self._transport = transport
 
     async def send(
         self, purpose: LinkPurpose, recipient: str, credential: str
@@ -49,7 +56,10 @@ class ManagedEmailAdapter:
         try:
             async with asyncio.timeout(timeout):
                 async with httpx.AsyncClient(
-                    timeout=timeout, follow_redirects=False, trust_env=False
+                    timeout=timeout,
+                    follow_redirects=False,
+                    trust_env=False,
+                    transport=self._transport,
                 ) as client, client.stream(
                     "POST",
                     str(self.settings.endpoint),
