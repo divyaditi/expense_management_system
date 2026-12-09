@@ -1,0 +1,223 @@
+{
+  "test_harness": {
+    "environment": "disposable_mysql_and_same_origin_https_with_fake_mail",
+    "reset_state_between_scenarios": true,
+    "origin": "https://workspace.example.test",
+    "clock": {
+      "now": "2030-01-15T10:00:00Z",
+      "before_expiry": "2030-01-15T09:59:59Z",
+      "after_expiry": "2030-01-15T10:00:01Z"
+    },
+    "test_only_passwords": {
+      "owner": "Fixture-only-owner-2030!",
+      "active_staff": "Fixture-only-staff-2030!",
+      "invited_staff": "Fixture-only-invited-2030!",
+      "new_staff": "Fixture-only-reset-2030!",
+      "incorrect": "Fixture-only-wrong-2030!"
+    },
+    "test_only_link_credentials": {
+      "pending_invitation": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE",
+      "expired_invitation": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBI",
+      "used_invitation": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCM",
+      "pending_reset": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDE",
+      "expired_reset": "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEI",
+      "altered_invitation": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI"
+    },
+    "storage_setup": "Derive verifiers in the disposable database only; never seed plaintext storage or reuse these inputs outside this fixture.",
+    "dynamic_flows": "Use the link captured by fake mail for newly issued invitations or resets; use seeded links only in pre-existing link cases."
+  },
+  "fixture_records": {
+    "account-owner": {
+      "account": { "id": "a0000000000000000000000000000001", "name": "Morgan Owner", "role": "owner" },
+      "test_harness": { "email": "owner@example.test", "status": "active", "password_ref": "owner" }
+    },
+    "account-active-staff": {
+      "account": {
+        "id": "a0000000000000000000000000000002", "name": "Riley Staff",
+        "email": "active.staff@example.test", "role": "staff", "status": "active"
+      },
+      "test_harness": { "password_ref": "active_staff" }
+    },
+    "account-pending-staff": {
+      "account": {
+        "id": "a0000000000000000000000000000003", "name": "pending.staff@example.test",
+        "email": "pending.staff@example.test", "role": "staff", "status": "pending"
+      }
+    },
+    "account-expired-invitation": {
+      "account": {
+        "id": "a0000000000000000000000000000004", "name": "expired.invite@example.test",
+        "email": "expired.invite@example.test", "role": "staff", "status": "pending"
+      }
+    },
+    "account-revoked-staff": {
+      "account": {
+        "id": "a0000000000000000000000000000005", "name": "Casey Former Staff",
+        "email": "revoked.staff@example.test", "role": "staff", "status": "revoked"
+      }
+    },
+    "new-invitee": {
+      "request_body": { "email": "new.staff@example.test" },
+      "test_harness": { "initial_account_exists": false, "name": "Taylor New Staff", "new_password_ref": "invited_staff" }
+    },
+    "unknown-address": {
+      "request_body": { "email": "unknown@example.test" },
+      "test_harness": { "initial_account_exists": false }
+    },
+    "invalid-invite-address": {
+      "request_body": { "email": "not-an-email" }
+    },
+    "invitation-pending": {
+      "test_harness": {
+        "account_ref": "account-pending-staff",
+        "purpose": "invitation",
+        "state": "pending",
+        "credential_ref": "pending_invitation",
+        "expires_at": "2030-01-15T10:15:00Z",
+        "used_at": null,
+        "acceptance_name": "Jordan Invited Staff",
+        "new_password_ref": "invited_staff"
+      }
+    },
+    "invitation-expired": {
+      "test_harness": {
+        "account_ref": "account-expired-invitation",
+        "purpose": "invitation",
+        "state": "expired",
+        "credential_ref": "expired_invitation",
+        "expires_at": "2030-01-15T09:59:00Z",
+        "used_at": null
+      }
+    },
+    "invitation-used": {
+      "test_harness": {
+        "account_ref": "account-active-staff",
+        "purpose": "invitation",
+        "state": "used",
+        "credential_ref": "used_invitation",
+        "expires_at": "2030-01-15T10:15:00Z",
+        "used_at": "2030-01-15T09:45:00Z"
+      }
+    },
+    "reset-pending": {
+      "test_harness": {
+        "account_ref": "account-active-staff",
+        "purpose": "password_reset",
+        "state": "pending",
+        "credential_ref": "pending_reset",
+        "expires_at": "2030-01-15T10:15:00Z",
+        "used_at": null,
+        "new_password_ref": "new_staff"
+      }
+    },
+    "reset-expired": {
+      "test_harness": {
+        "account_ref": "account-active-staff",
+        "purpose": "password_reset",
+        "state": "expired",
+        "credential_ref": "expired_reset",
+        "expires_at": "2030-01-15T09:59:00Z",
+        "used_at": null
+      }
+    },
+    "mail-accepted": {
+      "test_harness": {
+        "partial_response_body": { "status": "pending", "delivery_status": "accepted" },
+        "assert_response_id": "Assert that id is a string matching the persisted pending account created for the invited address.",
+        "provider_http_status": 202,
+        "deliver_to_inbox": false,
+        "hold_until_progress_is_visible": true
+      }
+    },
+    "mail-failed": {
+      "test_harness": {
+        "partial_response_body": { "status": "pending", "delivery_status": "failed" },
+        "assert_response_id": "Assert that id is a string matching the persisted pending account created for the invited address.",
+        "provider_http_status": 401,
+        "deliver_to_inbox": false,
+        "expected_submission_count": 1
+      }
+    },
+    "browser-contexts": {
+      "test_harness": {
+        "owner": { "account_ref": "account-owner", "shares_cookies": false },
+        "staff": { "account_ref": "account-active-staff", "shares_cookies": false },
+        "staff_second_browser": { "account_ref": "account-active-staff", "shares_cookies": false },
+        "guest_or_redemption_browser": { "shares_cookies": false, "start_signed_out": true }
+      }
+    },
+    "shared-workspace": {
+      "test_harness": {
+        "workspace_path": "/",
+        "registered_finance_routes_available": false,
+        "shared_roles": ["owner", "staff"],
+        "protected_read": { "method": "GET", "path": "/api/v1/auth/session" },
+        "protected_change_after_revocation": { "method": "POST", "path": "/api/v1/auth/logout" },
+        "shared_record_evidence": "Deferred until protected financial routes are registered; do not substitute a fake finance endpoint."
+      }
+    },
+    "direct-denials": {
+      "test_harness": {
+        "staff_page": "/staff",
+        "valid_request_verification_for_staff_role_cases": true,
+        "expired_owner": {
+          "account_ref": "account-owner",
+          "session_ttl_seconds": 60,
+          "issue_at": "2030-01-15T10:00:00Z",
+          "pre_expiry_check": {
+            "at": "2030-01-15T10:00:59Z",
+            "method": "GET",
+            "path": "/api/v1/admin/staff",
+            "expected_http_status": 200
+          },
+          "denial_checks_at": "2030-01-15T10:01:01Z",
+          "session_credential": "Capture the cookie issued at sign-in. Use its exact value for the pre-expiry check and explicitly send it on both post-expiry requests, even if the browser cookie jar drops it. Do not sign in again between checks.",
+          "mutation_verification": "Use the configured same-origin Origin header and the request verification token obtained from the issued session while it was active."
+        },
+        "owner_without_csrf": {
+          "account_ref": "account-owner",
+          "session": "Sign in again after the expiry checks and use the fresh active owner cookie. Confirm it can read the staff list immediately before the denied request.",
+          "request_headers": { "Origin": "https://workspace.example.test" },
+          "omit_header": "X-CSRF-Token",
+          "unchanged_staff_record_ref": "account-pending-staff",
+          "state_verification": "Capture the targeted record before the denial cases and compare it with the record from a verified owner read after the denied mutation."
+        },
+        "cases": [
+          { "actor": "staff", "method": "GET", "path": "/api/v1/admin/staff", "expected_http_status": 403 },
+          { "actor": "staff", "method": "POST", "path": "/api/v1/admin/invitations", "body_ref": "new-invitee", "expected_http_status": 403 },
+          { "actor": "staff", "method": "POST", "path": "/api/v1/admin/staff/a0000000000000000000000000000003/revoke", "expected_http_status": 403 },
+          { "actor": "revoked_staff", "method": "GET", "path": "/api/v1/auth/session", "expected_http_status": 401 },
+          { "actor": "revoked_staff", "method": "POST", "path": "/api/v1/auth/logout", "expected_http_status": 401 },
+          { "actor": "guest", "method": "GET", "path": "/api/v1/admin/staff", "expected_http_status": 401 },
+          { "actor": "guest", "method": "POST", "path": "/api/v1/admin/staff/a0000000000000000000000000000003/revoke", "expected_http_status": 401 },
+          { "actor": "expired_owner", "method": "GET", "path": "/api/v1/admin/staff", "expected_http_status": 401 },
+          { "actor": "expired_owner", "method": "POST", "path": "/api/v1/admin/staff/a0000000000000000000000000000003/revoke", "expected_http_status": 401 },
+          { "actor": "owner_without_csrf", "method": "POST", "path": "/api/v1/admin/staff/a0000000000000000000000000000003/revoke", "expected_http_status": 403 }
+        ]
+      }
+    },
+    "recovery-acknowledgement": {
+      "response_body": { "message": "If the account is eligible, a reset link may be sent." },
+      "test_harness": {
+        "expected_http_status": 202,
+        "registered_address_ref": "account-active-staff",
+        "unregistered_address_ref": "unknown-address",
+        "timing_evidence_requires": ["approved workload and client conditions", "measured response distributions", "approved indistinguishability threshold"]
+      }
+    },
+    "provider-release-gate": {
+      "test_harness": {
+        "environment": "isolated_staging",
+        "requires": ["approved owner provisioning and recovery policy", "approved provider and verified sender", "controlled mailbox"],
+        "required_observations": ["submission acceptance", "actual inbox receipt", "sanitized failure diagnostics"],
+        "fake_provider_is_evidence": false
+      }
+    }
+  },
+  "scenarios": {
+    "FAC-001": ["account-owner", "account-active-staff", "account-pending-staff", "new-invitee", "unknown-address", "mail-accepted", "browser-contexts", "shared-workspace", "direct-denials"],
+    "FAC-002": ["account-owner", "account-active-staff", "account-pending-staff", "browser-contexts", "shared-workspace", "direct-denials"],
+    "FAC-003": ["account-active-staff", "account-pending-staff", "account-expired-invitation", "unknown-address", "invitation-pending", "invitation-expired", "invitation-used", "reset-pending", "reset-expired", "mail-accepted", "browser-contexts", "recovery-acknowledgement"],
+    "FAC-004": ["account-owner", "account-pending-staff", "account-active-staff", "account-revoked-staff", "new-invitee", "invalid-invite-address", "mail-accepted", "mail-failed", "browser-contexts", "provider-release-gate"]
+  }
+}
