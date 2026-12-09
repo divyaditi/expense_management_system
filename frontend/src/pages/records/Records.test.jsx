@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import App from '../../App.jsx';
 import { readBrowserRoute } from '../../routes.js';
 
@@ -168,13 +168,16 @@ test('a denied audit request exposes neither navigation nor audit details', asyn
 
 /** FEAT-002, TASK-003, AC-003: retrying categories in the dialog preserves the expense draft. */
 test('a failed category request blocks an existing expense until its category is verified', async () => {
-  const save = jest.fn(() => reply(record));
+  const save = jest.fn((options) => reply({ ...record, ...JSON.parse(options.body) }));
   const categories = jest.fn().mockReturnValueOnce(reply({}, 503))
     .mockReturnValue(reply([{ id: 'travel', name: 'Travel' }]));
   openPage('/transactions', (path, options) => (
-    options.method === 'PATCH' ? save() : reply({ currency: 'USD', entries: [record] })
+    options.method === 'PATCH' ? save(options) : reply({ currency: 'USD', entries: [record] })
   ), { categories });
   await screen.findByRole('button', { name: 'Reload categories' });
+  fireEvent.change(screen.getByLabelText('Reporting month'), {
+    target: { value: record.transaction_date.slice(0, 7) },
+  });
   await screen.findByRole('cell', { name: 'Train fare' });
   const modal = openDialog('Edit Train fare', 'Edit transaction');
   const amount = modal.getByLabelText('Amount (USD)');
@@ -186,8 +189,13 @@ test('a failed category request blocks an existing expense until its category is
   await modal.findByRole('option', { name: 'Travel' });
   expect(modal.getByLabelText('Expense category').value).toBe('travel');
   expect(amount.value).toBe('14.00');
-  fireEvent.submit(amount.form);
+  await act(async () => {
+    fireEvent.submit(amount.form);
+  });
   expect(save).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(save.mock.calls[0][0].body)).toMatchObject({
+    amount: '14.00', category_id: 'travel',
+  });
   await screen.findByText('Transaction updated.');
 });
 

@@ -8,7 +8,9 @@ credential.
 
 The fixture creates, migrates, and drops a fresh schema per MySQL test. Use
 a test-only account with permissions to create and drop those schemas and
-to create triggers and read and write tables within them. With binary
+to create triggers and read and write tables within them. The concurrency
+cases also require MySQL's Performance Schema to be enabled and `SELECT`
+on its `data_lock_waits`, `data_locks`, and `threads` tables. With binary
 logging enabled, the disposable server may also need
 `log_bin_trust_function_creators=ON` to let a non-admin create triggers.
 Never point this fixture at a production server. If
