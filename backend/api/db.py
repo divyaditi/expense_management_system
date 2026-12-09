@@ -24,6 +24,7 @@ def create_mysql_engine(
         query={"charset": "utf8mb4"},
     )
     connect_args: dict[str, int | str | bool] = {
+        "binary_prefix": True,
         "connect_timeout": 5,
         "read_timeout": settings.read_timeout,
         "write_timeout": settings.write_timeout,

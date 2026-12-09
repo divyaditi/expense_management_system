@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
@@ -25,6 +26,21 @@ _client_errors = {
     409: ("conflict", "The request conflicts with the current state."),
     422: ("invalid_input", "Request input is invalid."),
 }
+
+
+class ErrorResponse(BaseModel):
+    """Describe the public API error envelope."""
+
+    code: str
+    message: str
+    request_id: str
+
+
+class PasswordTooShort(HTTPException):
+    """Report a configured password constraint without account details."""
+
+    def __init__(self, minimum: int) -> None:
+        super().__init__(422, f"Use at least {minimum} characters.")
 
 
 class ServiceUnavailable(Exception):
@@ -51,6 +67,10 @@ def _error_response(
 
 async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
     """Return a public error without exposing the original detail."""
+    if isinstance(exc, PasswordTooShort):
+        return _error_response(
+            request.scope, exc.status_code, "password_too_short", exc.detail
+        )
     status = exc.status_code
     code, message = _client_errors.get(status, ("request_error", ""))
     if not message:

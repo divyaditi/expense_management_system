@@ -11,7 +11,7 @@ function BrandMark() {
   );
 }
 
-export default function Workspace({ groups, route, currency, children }) {
+export default function Workspace({ groups, route, currency, account, onSignOut, children }) {
   const [theme, setTheme] = useState('light');
   const darkMode = theme === 'dark';
 
@@ -74,18 +74,22 @@ export default function Workspace({ groups, route, currency, children }) {
               <li aria-current="page">{route?.title ?? 'Page not found'}</li>
             </ol>
           </nav>
-          <button
-            type="button"
-            className="btn btn-shell theme-toggle"
-            aria-pressed={darkMode}
-            onClick={() => setTheme(darkMode ? 'light' : 'dark')}
-          >
-            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"
-              fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-              <path d="M20.5 15A8.7 8.7 0 0 1 9 3.5 8.8 8.8 0 1 0 20.5 15Z" />
-            </svg>
-            Dark mode
-          </button>
+          <div className="d-flex align-items-center flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn btn-shell theme-toggle"
+              aria-pressed={darkMode}
+              onClick={() => setTheme(darkMode ? 'light' : 'dark')}
+            >
+              <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"
+                fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                <path d="M20.5 15A8.7 8.7 0 0 1 9 3.5 8.8 8.8 0 1 0 20.5 15Z" />
+              </svg>
+              Dark mode
+            </button>
+            <span className="small text-break">{account.name}</span>
+            <button type="button" className="btn btn-shell" onClick={onSignOut}>Sign out</button>
+          </div>
         </header>
         <main id="main-content" className="main-content" tabIndex={-1}>
           {children}

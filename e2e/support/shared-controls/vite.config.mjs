@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 
-const frontendModules = new URL('../../../frontend/node_modules/', import.meta.url);
+const frontendModules = new URL('../../.tmp/frontend/node_modules/', import.meta.url);
 
 export default {
   esbuild: { jsx: 'automatic' },
