@@ -116,6 +116,7 @@ export function ConfirmationDialog({
 
     const dialog = dialogRef.current;
     const trigger = document.activeElement;
+    const fallbackFocus = fallbackFocusRef?.current;
     dialog.showModal();
     cancelRef.current.focus();
 
@@ -125,7 +126,7 @@ export function ConfirmationDialog({
         trigger.focus();
       }
       if (document.activeElement !== trigger || trigger === document.body) {
-        fallbackFocusRef?.current?.focus();
+        fallbackFocus?.focus();
       }
     };
   }, [open, fallbackFocusRef]);
