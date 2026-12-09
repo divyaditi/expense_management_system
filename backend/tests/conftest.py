@@ -193,14 +193,20 @@ def audit_reviewer_roles(request):
 
 
 @pytest.fixture
-def record_app(audit_reviewer_roles):
+def record_finance_settings(request):
+    """Use default finance settings unless a test supplies its own."""
+    return getattr(request, "param", _FINANCE)
+
+
+@pytest.fixture
+def record_app(audit_reviewer_roles, record_finance_settings):
     """Create the records app with an isolated session signing key."""
     signing_key = token_urlsafe(32)
     identity = IdentitySettings(
         origin=_ORIGIN, signing_key=signing_key, session_ttl_seconds=3600,
     )
     return create_app(Settings(
-        identity=identity, finance=_FINANCE,
+        identity=identity, finance=record_finance_settings,
         audit_reviewer_roles=audit_reviewer_roles,
     ))
 
