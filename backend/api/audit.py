@@ -42,6 +42,12 @@ _events = table(
 router = APIRouter(tags=["transaction audit"])
 
 
+class AuditCapability(BaseModel):
+    """Report current reviewer access without reading transaction evidence."""
+
+    can_review: bool
+
+
 class AuditSnapshot(BaseModel):
     """Capture historical values independently of current record labels."""
 
@@ -92,8 +98,26 @@ def append_event(
 
 def require_reviewer(request: Request, session: CurrentSession) -> None:
     """Deny every role unless explicitly enabled by the approved policy."""
-    if session.account.role not in request.app.state.audit_reviewer_roles:
+    if not _can_review(request, session.account):
         raise HTTPException(status_code=403)
+
+
+def _can_review(request: Request, account: AccountState) -> bool:
+    return account.role in request.app.state.audit_reviewer_roles
+
+
+@router.get(
+    "/transaction-audit/capability",
+    response_model=AuditCapability,
+    responses={401: {"model": ErrorResponse}},
+    summary="Check current audit reviewer access",
+)
+async def audit_capability(
+    request: Request, response: Response, session: CurrentSession,
+) -> AuditCapability:
+    """Return policy-derived access without including any audit records."""
+    response.headers["Cache-Control"] = "no-store"
+    return AuditCapability(can_review=_can_review(request, session.account))
 
 
 def _parse_cursor(cursor: str) -> tuple[datetime, int]:
