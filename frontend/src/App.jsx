@@ -2,16 +2,24 @@ import { useEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ErrorBoundary } from 'react-error-boundary';
 import { createApiClient, getSession } from './api/client.js';
-import { ErrorState, PageHeading } from './components/Primitives.jsx';
+import { currentReportingMonth } from './components/MonthSelector.jsx';
+import { ErrorState, LiveStatus, PageHeading } from './components/Primitives.jsx';
 import Workspace from './components/Workspace.jsx';
 import Auth from './pages/account/Auth.jsx';
 import StaffAccess from './pages/account/StaffAccess.jsx';
+import AuditHistory from './pages/records/AuditHistory.jsx';
+import Categories from './pages/records/Categories.jsx';
+import Transactions from './pages/records/Transactions.jsx';
 import { readBrowserRoute } from './routes.js';
 
 const SIGN_IN = '/sign-in';
 const PUBLIC_ROUTES = new Set([SIGN_IN, '/accept-invitation', '/request-reset', '/reset']);
 const HOME_ROUTE = { path: '/', title: 'Overview' };
 const STAFF_ROUTE = { path: '/staff', title: 'Staff access' };
+const TRANSACTIONS_ROUTE = { path: '/transactions', title: 'Transactions' };
+const CATEGORIES_ROUTE = { path: '/categories', title: 'Categories' };
+const AUDIT_CAPABILITY_URL = '/api/v1/transaction-audit/capability';
+const AUDIT_ROUTE = { path: '/audit', title: 'Audit history' };
 const GENERAL_GROUP = { label: 'General', routes: [HOME_ROUTE] };
 const OWNER_GROUP = { label: 'Administration', routes: [STAFF_ROUTE] };
 
@@ -36,6 +44,10 @@ export default function App({ initialRoute }) {
   const [session, setSession] = useState(() => ({
     status: PUBLIC_ROUTES.has(initialRoute.path) ? 'anonymous' : 'checking',
   }));
+  const [month, setMonth] = useState(currentReportingMonth);
+  const [recordsRevision, setRecordsRevision] = useState(0);
+  const [reviewerCheck, setReviewerCheck] = useState(null);
+  const [reviewerRetry, setReviewerRetry] = useState(0);
   const isPublic = PUBLIC_ROUTES.has(path);
   const { status, context, notice, error } = session;
   const request = useMemo(() => createApiClient({
@@ -46,6 +58,34 @@ export default function App({ initialRoute }) {
         : current
     )),
   }), [context]);
+
+  useEffect(() => {
+    if (isPublic || status !== 'active') {
+      return undefined;
+    }
+    const controller = new AbortController();
+    async function checkReviewer() {
+      try {
+        const result = await request(AUDIT_CAPABILITY_URL, {
+          cache: 'no-store', signal: controller.signal,
+        });
+        if (typeof result?.can_review !== 'boolean') {
+          throw new TypeError('Invalid audit capability response.');
+        }
+        if (!controller.signal.aborted) {
+          setReviewerCheck({ context, revision: reviewerRetry, allowed: result.can_review });
+        }
+      } catch (failure) {
+        if (!controller.signal.aborted) {
+          setReviewerCheck({
+            context, revision: reviewerRetry, allowed: false, failed: failure.status !== 403,
+          });
+        }
+      }
+    }
+    checkReviewer();
+    return () => controller.abort();
+  }, [context, isPublic, request, reviewerRetry, status]);
 
   useEffect(() => {
     function handleLocationChange(event) {
@@ -107,6 +147,17 @@ export default function App({ initialRoute }) {
     setLocation((current) => ({ path: nextPath, credential: null, revision: current.revision + 1 }));
   }
 
+  function navigate(nextPath) {
+    if (nextPath !== path) {
+      window.history.pushState(null, '', nextPath);
+      setLocation((current) => ({ path: nextPath, credential: null, revision: current.revision + 1 }));
+    }
+  }
+
+  function recordsChanged() {
+    setRecordsRevision((current) => current + 1);
+  }
+
   function signedIn(result) {
     setSession({ status: 'active', context: result });
     replaceRoute(HOME_ROUTE.path);
@@ -152,7 +203,16 @@ export default function App({ initialRoute }) {
 
   const { account } = context;
   const isOwner = account.role === 'owner';
-  const groups = isOwner ? [GENERAL_GROUP, OWNER_GROUP] : [GENERAL_GROUP];
+  const recordRoutes = [TRANSACTIONS_ROUTE, CATEGORIES_ROUTE];
+  const reviewer = reviewerCheck?.context === context && reviewerCheck.revision === reviewerRetry
+    ? reviewerCheck : null;
+  if (reviewer?.allowed) {
+    recordRoutes.push(AUDIT_ROUTE);
+  }
+  const groups = [GENERAL_GROUP, { label: 'Records', routes: recordRoutes }];
+  if (isOwner) {
+    groups.push(OWNER_GROUP);
+  }
   const route = groups.flatMap(({ routes }) => routes).find((item) => item.path === path);
   let content = <PageHeading title="Page not found" description="Choose a page in the menu." />;
 
@@ -163,12 +223,39 @@ export default function App({ initialRoute }) {
     );
   } else if (route === STAFF_ROUTE) {
     content = <StaffAccess request={request} />;
+  } else if (route === TRANSACTIONS_ROUTE) {
+    content = <Transactions request={request} month={month} onMonthChange={setMonth}
+      revision={recordsRevision} onRecordsChanged={recordsChanged} />;
+  } else if (route === CATEGORIES_ROUTE) {
+    content = <Categories request={request} revision={recordsRevision} onRecordsChanged={recordsChanged} />;
+  } else if (route === AUDIT_ROUTE) {
+    content = <AuditHistory request={request} revision={recordsRevision} />;
+  } else if (path === AUDIT_ROUTE.path) {
+    if (!reviewer) {
+      content = <LiveStatus><p>Checking audit access…</p></LiveStatus>;
+    } else if (reviewer.failed) {
+      content = <PageHeading title={AUDIT_ROUTE.title} />;
+    } else {
+      content = <PageHeading title="Access denied"
+        description="Audit history is restricted to approved reviewers." />;
+    }
   } else if (path === STAFF_ROUTE.path) {
     content = <PageHeading title="Access denied" description="This page is only for the owner." />;
   }
 
   return (
-    <Workspace key={account.id} groups={groups} route={route} account={account} onSignOut={signOut}>
+    <Workspace key={account.id} groups={groups} route={route} account={account}
+      onNavigate={navigate} onSignOut={signOut}>
+      {reviewer?.failed && (
+        <ErrorState title="Could not check audit access" actions={(
+          <button type="button" className="btn btn-shell"
+            onClick={() => setReviewerRetry((current) => current + 1)}>
+            Retry audit access
+          </button>
+        )}>
+          Try again to check whether Audit history is available to your account.
+        </ErrorState>
+      )}
       <ErrorBoundary key={path} FallbackComponent={RouteError}>{content}</ErrorBoundary>
     </Workspace>
   );

@@ -11,7 +11,7 @@ function BrandMark() {
   );
 }
 
-export default function Workspace({ groups, route, currency, account, onSignOut, children }) {
+export default function Workspace({ groups, route, currency, account, onNavigate, onSignOut, children }) {
   const [theme, setTheme] = useState('light');
   const darkMode = theme === 'dark';
 
@@ -44,7 +44,15 @@ export default function Workspace({ groups, route, currency, account, onSignOut,
               <ul>
                 {routes.map(({ path, title }) => (
                   <li key={path}>
-                    <a href={path} aria-current={path === route?.path ? 'page' : undefined}>
+                    <a href={path} aria-current={path === route?.path ? 'page' : undefined}
+                      onClick={(event) => {
+                        if (event.button === 0 && !event.metaKey && !event.ctrlKey
+                          && !event.shiftKey && !event.altKey && onNavigate) {
+                          event.preventDefault();
+                          onNavigate(path);
+                          document.getElementById('main-content')?.focus();
+                        }
+                      }}>
                       <svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20"
                         fill="none" stroke="currentColor" strokeWidth="1.4">
                         <rect x="3" y="3" width="5" height="5" rx="1" />
@@ -62,7 +70,7 @@ export default function Workspace({ groups, route, currency, account, onSignOut,
         </nav>
         <footer className="rail-footer">
           <span className="currency-mark" aria-hidden="true">¤</span>
-          <span><small>Business currency</small><strong>{currency ?? 'Not configured'}</strong></span>
+          <span><small>Business currency</small><strong>{currency ?? 'See Transactions'}</strong></span>
         </footer>
       </aside>
       <div className="workspace-body">

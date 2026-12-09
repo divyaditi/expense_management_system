@@ -41,7 +41,10 @@ function openPage(url, options) {
 
 beforeEach(() => {
   fetchMock.mockReset();
-  globalThis.fetch = fetchMock;
+  globalThis.fetch = (path, options) => (
+    path === '/api/v1/transaction-audit/capability' ? Promise.resolve(reply({ can_review: false }))
+      : fetchMock(path, options)
+  );
   dialog.showModal = function showModal() { this.setAttribute('open', ''); };
   dialog.close = function close() { this.removeAttribute('open'); };
 });
@@ -68,7 +71,7 @@ test('the signed-in overview exposes a focusable skip target and native theme to
 
   const navigation = screen.getByRole('navigation', { name: 'Workspace' });
   const links = within(navigation).getAllByRole('link');
-  expect(links.map((link) => link.getAttribute('href'))).toEqual(['/']);
+  expect(links.map((link) => link.getAttribute('href'))).toEqual(['/', '/transactions', '/categories']);
   expect(links[0].getAttribute('aria-current')).toBe('page');
 
   const toggle = screen.getByRole('button', { name: 'Dark mode', pressed: false });

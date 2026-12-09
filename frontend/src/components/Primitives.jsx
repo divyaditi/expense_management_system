@@ -100,12 +100,10 @@ export function ScrollableTable({ label, children }) {
   );
 }
 
-export function ConfirmationDialog({
-  open, title, description, confirmLabel = 'Confirm', onConfirm, onCancel, fallbackFocusRef,
+export function ModalDialog({
+  open = true, title, description, initialField, fallbackRef, pending, onClose, children,
 }) {
   const dialogRef = useRef(null);
-  const cancelRef = useRef(null);
-  const confirmRef = useRef(null);
   const titleId = useId();
   const descriptionId = useId();
 
@@ -113,59 +111,71 @@ export function ConfirmationDialog({
     if (!open) {
       return undefined;
     }
-
     const dialog = dialogRef.current;
     const trigger = document.activeElement;
-    const fallbackFocus = fallbackFocusRef?.current;
     dialog.showModal();
-    cancelRef.current.focus();
-
+    if (initialField) {
+      dialog.querySelector(`[name="${initialField}"]`)?.focus();
+    }
     return () => {
       dialog.close();
-      if (trigger?.isConnected) {
+      if (trigger instanceof HTMLElement && trigger !== document.body && trigger.isConnected) {
         trigger.focus();
       }
       if (document.activeElement !== trigger || trigger === document.body) {
-        fallbackFocus?.focus();
+        fallbackRef?.current?.focus();
       }
     };
-  }, [open, fallbackFocusRef]);
+  }, [open, fallbackRef, initialField]);
 
-  function handleKeyDown(event) {
+  function wrapTab(event) {
     if (event.key !== 'Tab') {
       return;
     }
-
-    const boundary = event.shiftKey ? cancelRef.current : confirmRef.current;
-    if (document.activeElement === boundary) {
+    const controls = Array.from(event.currentTarget.querySelectorAll(
+      'button, input, select, textarea, a[href], [tabindex]',
+    )).filter((control) => (
+      control.tabIndex >= 0 && !control.matches(':disabled, input[type="hidden"]')
+      && !control.closest('[hidden], [inert]')
+    ));
+    const boundary = event.shiftKey ? controls[0] : controls.at(-1);
+    if (document.activeElement === boundary || !controls.includes(document.activeElement)) {
       event.preventDefault();
-      const destination = event.shiftKey ? confirmRef.current : cancelRef.current;
-      destination.focus();
+      const destination = event.shiftKey ? controls.at(-1) : controls[0];
+      destination?.focus();
     }
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="confirmation-dialog"
-      aria-labelledby={titleId}
-      aria-describedby={descriptionId}
-      onKeyDown={handleKeyDown}
-      onCancel={(event) => {
+    <dialog ref={dialogRef} className="confirmation-dialog" aria-labelledby={titleId}
+      aria-describedby={description ? descriptionId : undefined}
+      onKeyDown={wrapTab} onCancel={(event) => {
         event.preventDefault();
-        onCancel();
-      }}
-    >
+        if (!pending) {
+          onClose();
+        }
+      }}>
       <h2 id={titleId}>{title}</h2>
-      <p id={descriptionId}>{description}</p>
+      {description && <p id={descriptionId}>{description}</p>}
+      {children}
+    </dialog>
+  );
+}
+
+export function ConfirmationDialog({
+  open = false, title, description, confirmLabel = 'Confirm', onConfirm, onCancel, fallbackFocusRef,
+}) {
+  return (
+    <ModalDialog open={open} title={title} description={description} initialField="cancel"
+      fallbackRef={fallbackFocusRef} onClose={onCancel}>
       <div className="dialog-actions">
-        <button type="button" ref={cancelRef} className="btn btn-shell" onClick={onCancel}>
+        <button type="button" name="cancel" className="btn btn-shell" onClick={onCancel}>
           Cancel
         </button>
-        <button type="button" ref={confirmRef} className="btn btn-teal" onClick={onConfirm}>
+        <button type="button" className="btn btn-teal" onClick={onConfirm}>
           {confirmLabel}
         </button>
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }
