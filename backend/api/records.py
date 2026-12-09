@@ -19,11 +19,12 @@ from pydantic import (
 from pydantic.json_schema import SkipJsonSchema
 
 from . import finance
-from .access import ID_PATTERN, CurrentSession, DatabaseDependency, utc_now
+from .access import ID_PATTERN, CurrentSession, DatabaseDependency
 from .config import FinanceSettings
 from .errors import ErrorResponse, ServiceUnavailable
 from .finance import (
     FIELD_MESSAGES,
+    BudgetEvaluator,
     RecordError,
     TransactionType,
     invalid_field,
@@ -213,6 +214,16 @@ FinanceDependency = Annotated[FinanceSettings, Depends(_finance_settings)]
 RecordPath = Annotated[str, Path(pattern=ID_PATTERN)]
 
 
+def get_budget_evaluator(request: Request) -> BudgetEvaluator | None:
+    """Provide the optional synchronous evaluator registered by the app."""
+    return request.app.state.budget_evaluator
+
+
+BudgetDependency = Annotated[
+    BudgetEvaluator | None, Depends(get_budget_evaluator)
+]
+
+
 @router.get(
     "/transactions", response_model=MonthRecords, responses={422: _INVALID}
 )
@@ -236,10 +247,11 @@ def list_transactions(
 def create_transaction(
     payload: TransactionCreate, _session: CurrentSession,
     database: DatabaseDependency, settings: FinanceDependency,
+    evaluator: BudgetDependency,
 ) -> TransactionRecord:
     """Create a new transaction."""
     saved = finance.create_transaction(
-        database, settings, payload.model_dump()
+        database, settings, payload.model_dump(), evaluator=evaluator,
     )
     return TransactionRecord.model_validate(saved)
 
@@ -250,15 +262,17 @@ def create_transaction(
     responses={403: _CSRF, 404: _NOT_FOUND, 409: _STALE, 422: _INVALID},
 )
 def update_transaction(
-    id: RecordPath, payload: TransactionUpdate, _session: CurrentSession,
+    id: RecordPath, payload: TransactionUpdate, session: CurrentSession,
     database: DatabaseDependency, settings: FinanceDependency,
+    evaluator: BudgetDependency,
 ) -> TransactionRecord:
     """Replace supplied fields on the current active version."""
     fields = payload.model_dump(
         exclude_unset=True, exclude={"expected_version"}
     )
     saved = finance.update_transaction(
-        database, settings, id, payload.expected_version, fields
+        database, settings, id, payload.expected_version, fields,
+        actor=session.account, evaluator=evaluator,
     )
     return TransactionRecord.model_validate(saved)
 
@@ -270,7 +284,8 @@ def update_transaction(
     responses={403: _CSRF, 404: _NOT_FOUND, 409: _STALE, 422: _INVALID},
 )
 def delete_transaction(
-    id: RecordPath, _session: CurrentSession, database: DatabaseDependency,
+    id: RecordPath, session: CurrentSession, database: DatabaseDependency,
+    settings: FinanceDependency, evaluator: BudgetDependency,
     if_match: Annotated[list[str], Header(alias="If-Match")],
 ) -> Response:
     """Soft-delete the active version indicated by If-Match."""
@@ -280,7 +295,10 @@ def delete_transaction(
     version = int(match[1] or match[2])
     if version > _MAX_VERSION:
         raise invalid_field("if-match")
-    finance.delete_transaction(database, id, version, utc_now())
+    finance.delete_transaction(
+        database, settings, id, version, actor=session.account,
+        evaluator=evaluator,
+    )
     return Response(status_code=204)
 
 
