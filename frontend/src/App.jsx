@@ -1,96 +1,26 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { ErrorBoundary } from 'react-error-boundary';
-import { apiRequest } from './api/client.js';
-import {
-  Card, EmptyState, ErrorState, LiveStatus, PageHeading, ScrollableTable, Status,
-} from './components/Primitives.jsx';
+import { createApiClient, getSession } from './api/client.js';
+import { ErrorState, PageHeading } from './components/Primitives.jsx';
 import Workspace from './components/Workspace.jsx';
+import Auth from './pages/account/Auth.jsx';
+import StaffAccess from './pages/account/StaffAccess.jsx';
+import { readBrowserRoute } from './routes.js';
 
-const CONNECTION = {
-  idle: { label: 'Not checked', tone: 'neutral' },
-  pending: { label: 'Checking connection', tone: 'neutral' },
-  connected: { label: 'API reachable', tone: 'success' },
-  unavailable: { label: 'API unreachable', tone: 'error' },
-};
-
-function Overview() {
-  const [connection, setConnection] = useState('idle');
-  const { tone, label } = CONNECTION[connection];
-  const pending = connection === 'pending';
-
-  async function checkConnection() {
-    if (pending) {
-      return;
-    }
-
-    setConnection('pending');
-    try {
-      const result = await apiRequest('/api/health', { cache: 'no-store' });
-      setConnection(result?.status === 'ok' ? 'connected' : 'unavailable');
-    } catch {
-      setConnection('unavailable');
-    }
-  }
-
-  return (
-    <>
-      <PageHeading
-        eyebrow="Finance workspace"
-        title="Overview"
-        description="A shared workspace for business income and expenses."
-        actions={(
-          <button type="button" className="btn btn-teal" aria-disabled={pending}
-            onClick={checkConnection}>
-            Check API connection
-          </button>
-        )}
-      />
-      <section className="preview-banner" aria-labelledby="preview-title">
-        <div>
-          <p className="eyebrow">Workspace preview</p>
-          <h2 id="preview-title">Your finances, in one place.</h2>
-          <p>Explore the workspace layout. This preview does not show live business records.</p>
-        </div>
-        <LiveStatus><Status tone={tone}>{label}</Status></LiveStatus>
-      </section>
-      {connection === 'unavailable' && (
-        <ErrorState title="Could not reach the API">
-          Confirm the server is running, then check the connection again.
-        </ErrorState>
-      )}
-      <div className="overview-grid">
-        <Card title="Recent activity">
-          <EmptyState title="No activity to show">
-            This preview does not load transactions or balances.
-          </EmptyState>
-        </Card>
-        <Card title="Workspace details">
-          <ScrollableTable label="Workspace configuration">
-            <thead>
-              <tr><th scope="col">Setting</th><th scope="col">Value</th></tr>
-            </thead>
-            <tbody>
-              <tr><th scope="row">Business currency</th><td>Not configured</td></tr>
-              <tr><th scope="row">Reporting period</th><td>Not configured</td></tr>
-              <tr><th scope="row">Business records</th><td>Not loaded</td></tr>
-            </tbody>
-          </ScrollableTable>
-        </Card>
-      </div>
-    </>
-  );
-}
-
-const ROUTE_GROUPS = [
-  { label: 'General', routes: [{ path: '/', title: 'Overview', Component: Overview }] },
-];
+const SIGN_IN = '/sign-in';
+const PUBLIC_ROUTES = new Set([SIGN_IN, '/accept-invitation', '/request-reset', '/reset']);
+const HOME_ROUTE = { path: '/', title: 'Overview' };
+const STAFF_ROUTE = { path: '/staff', title: 'Staff access' };
+const GENERAL_GROUP = { label: 'General', routes: [HOME_ROUTE] };
+const OWNER_GROUP = { label: 'Administration', routes: [STAFF_ROUTE] };
 
 function RouteError({ resetErrorBoundary }) {
   return (
     <ErrorState
       title="Could not display this page"
       actions={(
-        <button type="button" className="btn btn-teal" onClick={() => resetErrorBoundary()}>
+        <button type="button" className="btn btn-teal" onClick={resetErrorBoundary}>
           Try again
         </button>
       )}
@@ -100,19 +30,146 @@ function RouteError({ resetErrorBoundary }) {
   );
 }
 
-export default function App({ pathname }) {
-  const route = ROUTE_GROUPS.flatMap(({ routes }) => routes).find(({ path }) => path === pathname);
-  const RouteContent = route?.Component;
+export default function App({ initialRoute }) {
+  const [location, setLocation] = useState({ ...initialRoute, revision: 0 });
+  const { path, credential, revision } = location;
+  const [session, setSession] = useState(() => ({
+    status: PUBLIC_ROUTES.has(initialRoute.path) ? 'anonymous' : 'checking',
+  }));
+  const isPublic = PUBLIC_ROUTES.has(path);
+  const { status, context, notice, error } = session;
+  const request = useMemo(() => createApiClient({
+    getCsrfToken: () => context?.csrf_token,
+    onSessionExpired: () => setSession((current) => (
+      current.context === context
+        ? { status: 'anonymous', notice: 'Your session ended. Please sign in again.' }
+        : current
+    )),
+  }), [context]);
+
+  useEffect(() => {
+    function handleLocationChange(event) {
+      if (event.type === 'hashchange' && event.newURL !== window.location.href) {
+        return;
+      }
+      const next = readBrowserRoute();
+      setLocation((current) => (
+        current.path === next.path && current.credential === next.credential
+          ? current : { ...next, revision: current.revision + 1 }
+      ));
+    }
+
+    function handlePageShow(event) {
+      if (event.persisted && !PUBLIC_ROUTES.has(window.location.pathname)) {
+        flushSync(() => setSession({ status: 'checking' }));
+      }
+    }
+
+    window.addEventListener('popstate', handleLocationChange);
+    window.addEventListener('hashchange', handleLocationChange);
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      window.removeEventListener('popstate', handleLocationChange);
+      window.removeEventListener('hashchange', handleLocationChange);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isPublic || session.status !== 'checking') {
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    getSession(controller.signal).then((result) => {
+      if (!controller.signal.aborted) {
+        setSession({ status: 'active', context: result });
+      }
+    }).catch((failure) => {
+      if (!controller.signal.aborted) {
+        setSession({
+          status: 'anonymous',
+          error: failure.status !== 401 ? 'Could not check your session. Please sign in again.' : '',
+        });
+      }
+    });
+    return () => controller.abort();
+  }, [isPublic, session]);
+
+  useEffect(() => {
+    if (!isPublic && status === 'anonymous') {
+      window.history.replaceState(null, '', SIGN_IN);
+    }
+  }, [isPublic, status]);
+
+  function replaceRoute(nextPath) {
+    window.history.replaceState(null, '', nextPath);
+    setLocation((current) => ({ path: nextPath, credential: null, revision: current.revision + 1 }));
+  }
+
+  function signedIn(result) {
+    setSession({ status: 'active', context: result });
+    replaceRoute(HOME_ROUTE.path);
+  }
+
+  function passwordSet(message) {
+    setSession({ status: 'anonymous', notice: message });
+    replaceRoute(SIGN_IN);
+  }
+
+  async function signOut() {
+    setSession({ status: 'signing-out' });
+    replaceRoute(SIGN_IN);
+    try {
+      await request('/api/v1/auth/logout', { method: 'POST', notifySessionExpiry: false });
+      setSession({ status: 'anonymous', notice: 'You have signed out.' });
+    } catch (failure) {
+      setSession({
+        status: 'anonymous',
+        notice: failure.status === 401 ? 'Your session has ended.' : '',
+        error: failure.status !== 401
+          ? 'The server did not confirm sign-out. If this is a shared device, clear this site’s data before leaving.'
+          : '',
+      });
+    }
+  }
+
+  if (status === 'signing-out' || (!isPublic && status === 'checking')) {
+    return (
+      <main className="min-vh-100 d-grid align-content-center text-center p-3" role="status">
+        {status === 'checking' ? 'Checking your session…' : 'Signing out…'}
+      </main>
+    );
+  }
+
+  if (isPublic || status !== 'active') {
+    const authPath = isPublic ? path : SIGN_IN;
+    return (
+      <Auth key={`${authPath}:${revision}`} path={authPath} credential={credential}
+        onSignIn={signedIn} onPasswordSet={passwordSet} notice={notice} error={error} />
+    );
+  }
+
+  const { account } = context;
+  const isOwner = account.role === 'owner';
+  const groups = isOwner ? [GENERAL_GROUP, OWNER_GROUP] : [GENERAL_GROUP];
+  const route = groups.flatMap(({ routes }) => routes).find((item) => item.path === path);
+  let content = <PageHeading title="Page not found" description="Choose a page in the menu." />;
+
+  if (route === HOME_ROUTE) {
+    content = (
+      <PageHeading eyebrow="Finance workspace" title={HOME_ROUTE.title}
+        description={`Welcome, ${account.name}.`} />
+    );
+  } else if (route === STAFF_ROUTE) {
+    content = <StaffAccess request={request} />;
+  } else if (path === STAFF_ROUTE.path) {
+    content = <PageHeading title="Access denied" description="This page is only for the owner." />;
+  }
 
   return (
-    <Workspace groups={ROUTE_GROUPS} route={route}>
-      {RouteContent ? (
-        <ErrorBoundary key={route.path} FallbackComponent={RouteError}>
-          <RouteContent />
-        </ErrorBoundary>
-      ) : (
-        <PageHeading title="Page not found" description="Choose an available page in the menu." />
-      )}
+    <Workspace key={account.id} groups={groups} route={route} account={account} onSignOut={signOut}>
+      <ErrorBoundary key={path} FallbackComponent={RouteError}>{content}</ErrorBoundary>
     </Workspace>
   );
 }

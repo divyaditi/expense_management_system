@@ -7,7 +7,7 @@ from time import monotonic
 from typing import Annotated, Literal
 
 from anyio.to_thread import run_sync
-from fastapi import APIRouter, Depends, HTTPException, Path, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -35,7 +35,7 @@ from .email_adapter import (
     EmailAdapterDependency,
     LinkPurpose,
 )
-from .errors import ErrorResponse, ServiceUnavailable
+from .errors import ErrorResponse, PasswordTooShort, ServiceUnavailable
 
 router = APIRouter(tags=["identity"])
 _cookie_options = {"secure": True, "httponly": True, "samesite": "strict"}
@@ -144,10 +144,33 @@ class SignInNext(BaseModel):
     next_path: Literal["/sign-in"] = "/sign-in"
 
 
+class PasswordPolicy(BaseModel):
+    """Describe the public password requirement for link redemption."""
+
+    minimum_password_length: int
+
+
 def _email_settings(settings: IdentitySettings) -> IdentityEmailSettings:
     if settings.email is None:
         raise HTTPException(status_code=503)
     return settings.email
+
+
+@router.get(
+    "/auth/password-policy",
+    response_model=PasswordPolicy,
+    responses={503: _email_errors[503]},
+)
+async def password_policy(
+    request: Request, response: Response
+) -> PasswordPolicy:
+    """Expose only the configured password minimum, independent of links."""
+    settings = request.app.state.identity
+    if settings is None:
+        raise HTTPException(status_code=503)
+    minimum = _email_settings(settings).minimum_password_length
+    response.headers.update(_link_headers)
+    return PasswordPolicy(minimum_password_length=minimum)
 
 
 def _redeem(
@@ -159,8 +182,9 @@ def _redeem(
     name: str | None = None,
 ) -> SignInNext:
     password = payload.new_password.get_secret_value()
-    if len(password) < _email_settings(settings).minimum_password_length:
-        raise HTTPException(status_code=422)
+    minimum = _email_settings(settings).minimum_password_length
+    if len(password) < minimum:
+        raise PasswordTooShort(minimum)
     try:
         identity_service.redeem_link(
             database, purpose, payload.credential.get_secret_value(),

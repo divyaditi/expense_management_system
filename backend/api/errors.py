@@ -36,6 +36,13 @@ class ErrorResponse(BaseModel):
     request_id: str
 
 
+class PasswordTooShort(HTTPException):
+    """Report a configured password constraint without account details."""
+
+    def __init__(self, minimum: int) -> None:
+        super().__init__(422, f"Use at least {minimum} characters.")
+
+
 class ServiceUnavailable(Exception):
     """Signal a deliberately unavailable service without internal details."""
 
@@ -60,6 +67,10 @@ def _error_response(
 
 async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
     """Return a public error without exposing the original detail."""
+    if isinstance(exc, PasswordTooShort):
+        return _error_response(
+            request.scope, exc.status_code, "password_too_short", exc.detail
+        )
     status = exc.status_code
     code, message = _client_errors.get(status, ("request_error", ""))
     if not message:

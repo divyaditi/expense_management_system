@@ -69,3 +69,33 @@ export function createApiClient({ getCsrfToken, csrfHeader = 'X-CSRF-Token', onS
 }
 
 export const apiRequest = createApiClient();
+
+async function readSession(pendingResponse) {
+  const context = await pendingResponse;
+  const { account, csrf_token: csrfToken } = context ?? {};
+  if (!account?.id || typeof account.name !== 'string' || !['owner', 'staff'].includes(account.role)
+    || typeof csrfToken !== 'string' || !csrfToken) {
+    throw new ApiError(502);
+  }
+  return context;
+}
+
+export function getSession(signal) {
+  return readSession(apiRequest('/api/v1/auth/session', { signal, cache: 'no-store' }));
+}
+
+export async function getPasswordMinimum(signal) {
+  const policy = await apiRequest('/api/v1/auth/password-policy', { signal, cache: 'no-store' });
+  const minimum = policy?.minimum_password_length;
+  if (!Number.isInteger(minimum) || minimum < 1) {
+    throw new ApiError(502);
+  }
+  return minimum;
+}
+
+export function submitAuth(action, json, signal) {
+  const response = apiRequest(`/api/v1/auth${action}`, {
+    method: 'POST', json, signal, cache: 'no-store', notifySessionExpiry: false,
+  });
+  return action === '/login' ? readSession(response) : response;
+}
