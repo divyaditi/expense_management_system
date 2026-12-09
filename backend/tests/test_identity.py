@@ -147,7 +147,10 @@ async def test_role_scope_and_revocation(browsers):
     staff_login = await _login(staff, "staff")
     _check.assertEqual(owner_login.status_code, 200)
     _check.assertEqual(staff_login.status_code, 200)
-    _check.assertEqual(set(staff_login.json()), {"account", "csrf_token"})
+    _check.assertEqual(
+        set(staff_login.json()), {"account", "csrf_token", "reporting_month"},
+    )
+    _check.assertIsNone(staff_login.json()["reporting_month"])
     _check.assertEqual(staff_login.json()["account"], {
         "id": _staff_id, "name": "Staff", "role": "staff",
     })
