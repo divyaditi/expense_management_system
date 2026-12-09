@@ -17,6 +17,8 @@ from starlette.staticfiles import StaticFiles
 
 from .access import get_database
 from .audit import router as audit_router
+from .budget_service import evaluate_expense_change
+from .budgets import router as budgets_router
 from .config import Settings
 from .db import Database
 from .errors import (
@@ -47,7 +49,7 @@ def create_app(
     *,
     frontend_dist: Path = _frontend_dist,
     domain_routers: Iterable[APIRouter] = (),
-    budget_evaluator: BudgetEvaluator | None = None,
+    budget_evaluator: BudgetEvaluator = evaluate_expense_change,
 ) -> FastAPI:
     """Create the server and register domain routers under /api/v1."""
     settings = settings if settings is not None else Settings()
@@ -95,6 +97,7 @@ def create_app(
     api_v1.include_router(identity_router)
     api_v1.include_router(records_router)
     api_v1.include_router(audit_router)
+    api_v1.include_router(budgets_router)
     for router in domain_routers:
         api_v1.include_router(router)
     server.include_router(api_v1)
