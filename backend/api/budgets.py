@@ -1,6 +1,7 @@
 """Expose shared monthly budgets and in-app alerts over HTTP."""
 
 from fastapi import APIRouter, Response
+from pydantic import StrictBool
 
 from . import budget_service, finance
 from .access import CurrentSession, DatabaseDependency
@@ -26,6 +27,7 @@ class BudgetInput(RecordInput):
     """Accept an exact limit in the configured currency."""
 
     limit: AmountInput
+    create_only: StrictBool = False
 
 
 @router.get(
@@ -77,7 +79,7 @@ def save_budget(
     """Serialize the limit change and persist newly attained thresholds."""
     result = budget_service.write_budget_limit(
         database, budget_service.budget_period(month), scope, payload.limit,
-        settings,
+        settings, create_only=payload.create_only,
     )
     response.headers["Cache-Control"] = "no-store"
     return result

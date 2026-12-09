@@ -11,6 +11,17 @@ function BrandMark() {
   );
 }
 
+function NavigationIcon({ path }) {
+  let shape = <path d="M3 3h5v5H3z M12 3h5v5h-5z M3 12h5v5H3z M12 12h5v5h-5z" />;
+  if (path === '/budgets') {
+    shape = <path d="M3 3v14h14 M7 13v-3 M11 13V7 M15 13V4" />;
+  } else if (path === '/alerts') {
+    shape = <path d="M7.5 16a2.5 2.5 0 0 0 5 0 M4 13h12l-2-3V7a4 4 0 0 0-8 0v3z" />;
+  }
+  return <svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20"
+    fill="none" stroke="currentColor" strokeWidth="1.4">{shape}</svg>;
+}
+
 export default function Workspace({ groups, route, currency, account, onNavigate, onSignOut, children }) {
   const [theme, setTheme] = useState('light');
   const darkMode = theme === 'dark';
@@ -53,13 +64,7 @@ export default function Workspace({ groups, route, currency, account, onNavigate
                           document.getElementById('main-content')?.focus();
                         }
                       }}>
-                      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20"
-                        fill="none" stroke="currentColor" strokeWidth="1.4">
-                        <rect x="3" y="3" width="5" height="5" rx="1" />
-                        <rect x="12" y="3" width="5" height="5" rx="1" />
-                        <rect x="3" y="12" width="5" height="5" rx="1" />
-                        <rect x="12" y="12" width="5" height="5" rx="1" />
-                      </svg>
+                      <NavigationIcon path={path} />
                       {title}
                     </a>
                   </li>
