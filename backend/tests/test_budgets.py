@@ -150,8 +150,17 @@ async def test_policy_gate_and_limit_edit(record_browsers):
     _check.assertIsNone(prior.json()["limit"])
     _check.assertEqual(prior.json()["used"], "80.00")
     _check.assertEqual(await _events(owner), [])
-    created = await owner.put(path, json={"limit": "100.01"})
+    created = await owner.put(
+        path, json={"limit": "100.01", "create_only": True},
+    )
     _check.assertEqual(created.status_code, 200)
+    conflict = await staff.put(
+        path, json={"limit": "80.00", "create_only": True},
+    )
+    _check.assertEqual(conflict.status_code, 409)
+    _check.assertEqual(conflict.json()["code"], "budget_limit_exists")
+    _check.assertEqual((await staff.get(path)).json()["limit"], "100.01")
+    _check.assertEqual(await _events(staff), [])
     updated = await staff.put(path, json={"limit": "80.00"})
     _check.assertEqual(updated.status_code, 200)
     _check.assertEqual({item["threshold"] for item in await _events(owner)},

@@ -1,7 +1,7 @@
 """Manage monthly limits, exact expense usage, and in-app alerts."""
 
 import re
-from collections.abc import Set
+from collections.abc import Set as AbstractSet
 from datetime import UTC, date, datetime
 from decimal import Decimal, localcontext
 from typing import Literal
@@ -101,7 +101,7 @@ def _scope_label(connection: Connection, category_id: str | None) -> str:
 
 def _usage_totals(
     connection: Connection, period: finance.MonthPeriod,
-    scopes: Set[str | None],
+    scopes: AbstractSet[str | None],
 ) -> dict[str | None, Decimal]:
     if not scopes:
         return {}
@@ -300,7 +300,7 @@ def list_budget_usage(
 
 def write_budget_limit(
     database: Database, period: finance.MonthPeriod, scope: str,
-    amount: str, settings: FinanceSettings,
+    amount: str, settings: FinanceSettings, *, create_only: bool = False,
 ) -> BudgetUsage:
     """Serialize the limit change and persist newly attained thresholds."""
     category_id = _category_id(scope)
@@ -313,11 +313,15 @@ def write_budget_limit(
     with finance.finance_connection(database, write=True) as connection:
         finance.lock_reporting_months(connection, [period.start])
         label = _scope_label(connection, category_id)
-        used = _usage_totals(connection, period, {category_id})[category_id]
         prior_limit = connection.scalar(
             _limits(period.start).with_only_columns(fields.spending_limit)
             .where(fields.scope_key == scope)
         )
+        if create_only and prior_limit is not None:
+            raise finance.RecordError(
+                "budget_limit_exists", "This scope already has a limit.",
+            )
+        used = _usage_totals(connection, period, {category_id})[category_id]
         if prior_limit is None:
             if newly_attained_thresholds(_ZERO, limit, used, limit):
                 raise finance.RecordError(

@@ -31,7 +31,7 @@ function reply(body, status = 200) {
 }
 
 function session(account) {
-  return reply({ account, csrf_token: 'session-csrf' });
+  return reply({ account, csrf_token: 'session-csrf', reporting_month: '2026-04' });
 }
 
 function openPage(url, options) {
@@ -71,13 +71,192 @@ test('the signed-in overview exposes a focusable skip target and native theme to
 
   const navigation = screen.getByRole('navigation', { name: 'Workspace' });
   const links = within(navigation).getAllByRole('link');
-  expect(links.map((link) => link.getAttribute('href'))).toEqual(['/', '/transactions', '/categories']);
+  expect(links.map((link) => link.getAttribute('href'))).toEqual([
+    '/', '/transactions', '/categories', '/budgets', '/alerts',
+  ]);
   expect(links[0].getAttribute('aria-current')).toBe('page');
 
   const toggle = screen.getByRole('button', { name: 'Dark mode', pressed: false });
   fireEvent.click(toggle);
   expect(toggle.getAttribute('aria-pressed')).toBe('true');
   expect(document.documentElement.getAttribute('data-bs-theme')).toBe('dark');
+});
+
+/** Run 8cef49087b21436ca18f807ab9dc21b9, TASK-002, AC-002: both roles see historical alerts after usage falls. */
+test.each([ownerAccount, staffAccount])('$role can revisit the same alerts after a correction', async (account) => {
+  const month = '2026-05';
+  const usage = { month, scope: 'business', scope_label: 'Whole business', currency: 'USD', limit: '100.00' };
+  const category = { ...usage, scope: 'category:travel', scope_label: 'Travel', used: '79.99' };
+  const events = [
+    { ...usage, id: 'warning-event', threshold: 80, occurred_at: '2026-05-08T12:00:00Z' },
+    { ...usage, id: 'limit-event', threshold: 100, occurred_at: '2026-05-09T12:00:00Z' },
+  ];
+  let used = '120.50';
+  fetchMock.mockImplementation(async (path) => {
+    if (path === '/api/v1/auth/session') {
+      return session(account);
+    }
+    if (path === '/api/v1/notifications') {
+      return reply(events);
+    }
+    if (path === `/api/v1/budgets/${month}`) {
+      return reply([category, { ...usage, used }]);
+    }
+    return reply([]);
+  });
+  openPage('/budgets');
+  await screen.findByRole('heading', { name: 'Budgets' });
+  expect(screen.getByLabelText('Reporting month').value).toBe('2026-04');
+  const nav = within(screen.getByRole('navigation', { name: 'Workspace' }));
+  fireEvent.change(screen.getByLabelText('Reporting month'), { target: { value: month } });
+  await screen.findByText('120%');
+  const meters = screen.getAllByRole('meter');
+  expect(meters.map((meter) => meter.getAttribute('aria-label')))
+    .toEqual(['Whole business limit usage', 'Travel limit usage']);
+  expect(meters.map((meter) => meter.value)).toEqual([100, 79]);
+  expect(screen.getByText('USD 120.50 used of USD 100.00')).toBeTruthy();
+
+  fireEvent.click(nav.getByRole('link', { name: 'Budget alerts' }));
+  await screen.findByRole('heading', { name: 'Limit reached (100%)' });
+  const history = () => within(screen.getByRole('region', { name: 'Alert history' }));
+  const readEvents = () => history().getAllByRole('listitem').map((item) => item.textContent);
+  const initialEvents = readEvents();
+  expect(initialEvents[0]).toContain('Limit reached (100%)');
+  expect(initialEvents[1]).toContain('Warning (80%)');
+  expect(initialEvents.every((event) => event.includes(`Whole business · Reporting month ${month}`)))
+    .toBe(true);
+  expect(nav.getByRole('link', { name: 'Budget alerts' }).getAttribute('aria-current')).toBe('page');
+
+  used = '30.00';
+  fireEvent.click(nav.getByRole('link', { name: 'Budgets' }));
+  await screen.findByText('USD 30.00 used of USD 100.00');
+  expect(screen.getByLabelText('Reporting month').value).toBe(month);
+  expect(screen.queryByText('Limit reached')).toBeNull();
+  fireEvent.click(nav.getByRole('link', { name: 'Budget alerts' }));
+  await screen.findByRole('heading', { name: 'Limit reached (100%)' });
+  expect(readEvents()).toEqual(initialEvents);
+  expect(fetchMock.mock.calls.filter(([path]) => path === '/api/v1/notifications')).toHaveLength(2);
+});
+
+test('setting a limit for an existing scope requires an explicit edit', async () => {
+  const month = '2026-05';
+  let budget = { month, scope: 'business', scope_label: 'Whole business', currency: 'USD', limit: '100.00', used: '80.00' };
+  fetchMock.mockImplementation(async (path, options) => {
+    if (path === '/api/v1/auth/session') {
+      return session(staffAccount);
+    }
+    if (path === `/api/v1/budgets/${month}`) {
+      return reply([budget]);
+    }
+    if (path === `/api/v1/budgets/${month}/business` && options.method === 'PUT') {
+      budget = { ...budget, ...JSON.parse(options.body) };
+      return reply(budget);
+    }
+    return reply([]);
+  });
+
+  openPage('/budgets');
+  await screen.findByRole('heading', { name: 'Budgets' });
+  fireEvent.change(screen.getByLabelText('Reporting month'), { target: { value: month } });
+  await screen.findByText('Near limit');
+  fireEvent.click(screen.getByRole('button', { name: 'Set budget limit' }));
+  const setDialog = within(screen.getByRole('dialog', { name: 'Set budget limit' }));
+  expect(setDialog.getByLabelText('Budget scope').value).toBe('business');
+  expect(setDialog.queryByRole('button', { name: 'Save limit' })).toBeNull();
+  fireEvent.click(setDialog.getByRole('button', { name: 'Edit limit' }));
+
+  const editDialog = within(screen.getByRole('dialog', { name: 'Edit limit' }));
+  expect(editDialog.getByText(`Whole business · Reporting month ${month}`)).toBeTruthy();
+  expect(editDialog.queryByLabelText('Budget scope')).toBeNull();
+  const amount = editDialog.getByLabelText('Limit amount (USD)');
+  expect(amount.value).toBe('100.00');
+  fireEvent.change(amount, { target: { value: '0' } });
+  fireEvent.click(editDialog.getByRole('button', { name: 'Save limit' }));
+  expect(editDialog.getByRole('alert').textContent).toContain('Check the budget limit');
+  expect(fetchMock.mock.calls.some(([, options]) => options.method === 'PUT')).toBe(false);
+
+  fireEvent.change(amount, { target: { value: '150.01' } });
+  fireEvent.click(editDialog.getByRole('button', { name: 'Save limit' }));
+  await screen.findByText('USD 80.00 used of USD 150.01');
+  expect(fetchMock).toHaveBeenCalledWith(`/api/v1/budgets/${month}/business`, expect.objectContaining({
+    method: 'PUT', body: '{"limit":"150.01"}', credentials: 'same-origin',
+  }));
+});
+
+test('a new category budget sends the exact decimal limit for the selected month and scope', async () => {
+  const month = '2026-05';
+  const scope = 'category:travel';
+  const scopeUrl = `/api/v1/budgets/${month}/${encodeURIComponent(scope)}`;
+  const unused = { month, scope, scope_label: 'Travel', currency: 'USD', limit: null, used: '0.00' };
+  let saved;
+  fetchMock.mockImplementation(async (path, options) => {
+    if (path === '/api/v1/auth/session') {
+      return session(ownerAccount);
+    }
+    if (path === '/api/v1/categories') {
+      return reply([{ id: 'travel', name: 'Travel' }]);
+    }
+    if (path === scopeUrl) {
+      if (options.method === 'PUT') {
+        saved = { ...unused, ...JSON.parse(options.body) };
+      }
+      return reply(saved ?? unused);
+    }
+    return reply(saved && path === `/api/v1/budgets/${month}` ? [saved] : []);
+  });
+
+  openPage('/budgets');
+  await screen.findByRole('heading', { name: 'Budgets' });
+  fireEvent.change(screen.getByLabelText('Reporting month'), { target: { value: month } });
+  await screen.findByText('No limits set for this month');
+  fireEvent.click(screen.getByRole('button', { name: 'Set budget limit' }));
+  const form = within(screen.getByRole('dialog', { name: 'Set budget limit' }));
+  await form.findByRole('option', { name: 'Travel' });
+  fireEvent.change(form.getByLabelText('Budget scope'), { target: { value: scope } });
+  fireEvent.change(form.getByLabelText('Limit amount'), { target: { value: '10.25' } });
+  fireEvent.click(form.getByRole('button', { name: 'Save limit' }));
+
+  await screen.findByText('USD 0.00 used of USD 10.25');
+  const calls = fetchMock.mock.calls.filter(([path]) => path === scopeUrl);
+  expect(calls.map(([, options]) => options.method)).toEqual(['PUT']);
+  expect(calls[0][1].headers.get('X-CSRF-Token')).toBe('session-csrf');
+  expect(calls[0][1].body).toBe('{"limit":"10.25","create_only":true}');
+});
+
+test('a timed-out write must be checked before another save', async () => {
+  const month = '2026-04';
+  const scopeUrl = `/api/v1/budgets/${month}/business`;
+  const saved = {
+    month, scope: 'business', scope_label: 'Whole business', currency: 'USD',
+    limit: '25.00', used: '0.00',
+  };
+  let checks = 0;
+  fetchMock.mockImplementation(async (path, { method }) => {
+    if (path === '/api/v1/auth/session') {
+      return session(staffAccount);
+    }
+    if (path === scopeUrl && method === 'PUT') {
+      throw new DOMException('Timed out', 'TimeoutError');
+    }
+    if (path === scopeUrl) {
+      checks += 1;
+      return checks === 1 ? reply({}, 503) : reply(saved);
+    }
+    return reply(checks === 2 && path === `/api/v1/budgets/${month}` ? [saved] : []);
+  });
+
+  openPage('/budgets');
+  await screen.findByText('No limits set for this month');
+  fireEvent.click(screen.getByRole('button', { name: 'Set budget limit' }));
+  const form = within(screen.getByRole('dialog', { name: 'Set budget limit' }));
+  fireEvent.change(form.getByLabelText('Limit amount'), { target: { value: '25' } });
+  fireEvent.click(form.getByRole('button', { name: 'Save limit' }));
+  const check = await form.findByRole('button', { name: 'Check current limit' });
+  expect(form.queryByRole('button', { name: 'Save limit' })).toBeNull();
+  fireEvent.click(check);
+  await screen.findByText('USD 0.00 used of USD 25.00');
+  const calls = fetchMock.mock.calls.filter(([path]) => path === scopeUrl);
+  expect(calls.map(([, options]) => options.method)).toEqual(['PUT', 'GET', 'GET']);
 });
 
 test('an unregistered path keeps the signed-in navigation without rendering the overview', async () => {

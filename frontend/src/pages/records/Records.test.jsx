@@ -30,7 +30,7 @@ function reply(body, status = 200) {
 function openPage(url, handler, { reviewer = false, capability, categories } = {}) {
   globalThis.fetch = jest.fn(async (path, options) => {
     if (path === '/api/v1/auth/session') {
-      return reply({ account, csrf_token: 'test-csrf' });
+      return reply({ account, csrf_token: 'test-csrf', reporting_month: '2025-02' });
     }
     if (path === '/api/v1/transaction-audit/capability') {
       return capability ? capability() : reply({ can_review: reviewer });

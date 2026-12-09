@@ -3,8 +3,10 @@
 import logging
 import re
 from asyncio import sleep, timeout
+from datetime import datetime
 from time import monotonic
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 from anyio.to_thread import run_sync
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
@@ -59,6 +61,16 @@ _logger = logging.getLogger("uvicorn.error.expense.email")
 BrowserSettings = Annotated[IdentitySettings, Depends(require_browser_origin)]
 
 
+def _reporting_month(request: Request) -> str | None:
+    settings = request.app.state.finance
+    if settings is None:
+        return None
+    return datetime.now(ZoneInfo(settings.timezone)).strftime("%Y-%m")
+
+
+ReportingMonth = Annotated[str | None, Depends(_reporting_month)]
+
+
 class LoginInput(BaseModel):
     """Accept credentials without client-supplied authorization state."""
 
@@ -71,10 +83,11 @@ class LoginInput(BaseModel):
 
 
 class SessionContext(BaseModel):
-    """Provide minimum account state and a session-bound CSRF token."""
+    """Provide account state, a CSRF token and the business reporting month."""
 
     account: AccountState
     csrf_token: str
+    reporting_month: str | None
 
 
 class StaffState(AccountState):
@@ -318,6 +331,7 @@ def login(
     response: Response,
     database: DatabaseDependency,
     settings: Annotated[IdentitySettings, Depends(require_browser_origin)],
+    reporting_month: ReportingMonth,
 ) -> SessionContext:
     """Verify credentials and issue a JWT only as a restricted cookie."""
     try:
@@ -336,19 +350,23 @@ def login(
         **_cookie_options,
     )
     response.headers["Cache-Control"] = "no-store"
-    return SessionContext(account=issued.account, csrf_token=issued.csrf_token)
+    return SessionContext(
+        account=issued.account, csrf_token=issued.csrf_token,
+        reporting_month=reporting_month,
+    )
 
 
 @router.get(
     "/auth/session", response_model=SessionContext, responses=_session_errors
 )
 def session_context(
-    session: CurrentSession, response: Response
+    session: CurrentSession, response: Response, reporting_month: ReportingMonth,
 ) -> SessionContext:
     """Restore browser state from the current server-backed session."""
     response.headers["Cache-Control"] = "no-store"
     return SessionContext(
-        account=session.account, csrf_token=session.csrf_token
+        account=session.account, csrf_token=session.csrf_token,
+        reporting_month=reporting_month,
     )
 
 

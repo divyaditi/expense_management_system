@@ -1,10 +1,5 @@
 import { FormField } from './Primitives.jsx';
 
-export function currentReportingMonth() {
-  const today = new Date();
-  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-}
-
 export default function MonthSelector({ month, onMonthChange }) {
   return (
     <FormField label="Reporting month" type="month" min="1000-01" max="9999-12"

@@ -48,6 +48,10 @@ write orders: expense first and budget limit first.
   a threshold returns `409` without saving or emitting events. Creation with
   usage below both thresholds is valid. `GET` for a valid scope without a limit
   returns `limit: null`; the month list contains configured scopes only.
+  Send `create_only: true` with `PUT` to require that no limit exists. A
+  concurrent or existing limit returns `409` (`budget_limit_exists`) without
+  changing it. Login and session responses include `reporting_month` in the
+  configured business time zone (`null` when finance is not configured).
   Notifications are shared and read-only, with no per-user read state.
 
 ### Retention, holds, and restore
