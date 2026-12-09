@@ -1,0 +1,2 @@
+[lint.extend-per-file-ignores]
+"api/errors.py" = ["BLE001"]
