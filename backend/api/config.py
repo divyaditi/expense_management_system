@@ -60,6 +60,37 @@ class FinanceSettings(BaseModel):
         return value
 
 
+class IdentityEmailSettings(BaseModel):
+    """Configure the approved managed email gateway and link policy."""
+
+    model_config = ConfigDict(hide_input_in_errors=True, frozen=True)
+
+    endpoint: HttpUrl
+    api_key: SecretStr = Field(min_length=1)
+    verified_sender: str = Field(
+        min_length=3, max_length=254, pattern=r"^[^\s@]+@[^\s@]+$"
+    )
+    timeout_seconds: float = Field(gt=0, le=30)
+    reset_database_timeout_seconds: float = Field(default=2, gt=0, le=30)
+    invitation_ttl_seconds: int = Field(gt=0, le=2_147_483_647)
+    reset_ttl_seconds: int = Field(gt=0, le=2_147_483_647)
+    minimum_password_length: int = Field(ge=1, le=4096)
+
+    @field_validator("endpoint")
+    @classmethod
+    def validate_endpoint(cls, value: HttpUrl) -> HttpUrl:
+        """Require a TLS endpoint without embedded credentials or secrets."""
+        if (
+            value.scheme != "https"
+            or value.username is not None
+            or value.password is not None
+            or value.query is not None
+            or value.fragment is not None
+        ):
+            raise ValueError("Email requires a credential-free HTTPS URL.")
+        return value
+
+
 class IdentitySettings(BaseModel):
     """Hold operator-approved session settings for one HTTPS origin."""
 
@@ -68,6 +99,7 @@ class IdentitySettings(BaseModel):
     origin: HttpUrl
     signing_key: SecretStr = Field(min_length=32)
     session_ttl_seconds: int = Field(gt=0, le=2_147_483_647)
+    email: IdentityEmailSettings | None = None
 
     @field_validator("origin")
     @classmethod

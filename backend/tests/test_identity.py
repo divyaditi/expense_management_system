@@ -1,20 +1,16 @@
 """Exercise identity routes with isolated database-backed state."""
 
-from os import getenv
-from pathlib import Path
 from secrets import token_urlsafe
 from unittest import TestCase
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from alembic import command
-from alembic.config import Config
 from argon2 import PasswordHasher
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Engine, make_url
-from sqlalchemy.pool import NullPool, StaticPool
+from sqlalchemy.engine import Engine
+from sqlalchemy.pool import StaticPool
 
 from api.access import SESSION_COOKIE, get_database
 from api.config import Settings
@@ -205,40 +201,6 @@ async def test_current_role_and_database_failure(browsers):
     unavailable = await staff.get("/api/v1/admin/staff")
     _check.assertEqual(unavailable.status_code, 503)
     _check.assertEqual(unavailable.json()["code"], "service_unavailable")
-
-
-@pytest.fixture
-def mysql_identity_engine():
-    """Migrate an isolated schema on an explicitly configured test server."""
-    server_url = getenv("EXPENSE_TEST_MYSQL_URL")
-    if not server_url:
-        pytest.skip("Set EXPENSE_TEST_MYSQL_URL for the MySQL identity test.")
-    url = make_url(server_url)
-    if url.drivername != "mysql+pymysql" or url.database:
-        pytest.fail("Use a mysql+pymysql URL without a database name.")
-    schema = f"expense_identity_test_{uuid4().hex}"
-    server = create_engine(url, poolclass=NullPool, hide_parameters=True)
-    engine = create_engine(
-        url.set(database=schema),
-        poolclass=NullPool,
-        isolation_level="REPEATABLE READ",
-        hide_parameters=True,
-    )
-    try:
-        with server.begin() as connection:
-            connection.exec_driver_sql(f"CREATE DATABASE `{schema}`")
-        try:
-            config = Config(str(Path(__file__).parents[1] / "alembic.ini"))
-            with engine.connect() as connection:
-                config.attributes["connection"] = connection
-                command.upgrade(config, "001_identity")
-            yield engine
-        finally:
-            engine.dispose()
-            with server.begin() as connection:
-                connection.exec_driver_sql(f"DROP DATABASE `{schema}`")
-    finally:
-        server.dispose()
 
 
 def _seed_mysql_staff(engine: Engine) -> None:

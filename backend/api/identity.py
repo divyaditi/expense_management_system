@@ -1,9 +1,22 @@
 """Issue browser sessions and let owners manage staff access."""
 
+import logging
+import re
+from asyncio import sleep, timeout
+from time import monotonic
 from typing import Annotated, Literal
 
+from anyio.to_thread import run_sync
 from fastapi import APIRouter, Depends, HTTPException, Path, Response
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StringConstraints,
+    field_validator,
+)
+from starlette.concurrency import run_in_threadpool
 
 from . import identity_service
 from .access import (
@@ -15,8 +28,14 @@ from .access import (
     OwnerSession,
     require_browser_origin,
 )
-from .config import IdentitySettings
-from .errors import ErrorResponse
+from .config import IdentityEmailSettings, IdentitySettings
+from .db import Database
+from .email_adapter import (
+    DeliveryOutcome,
+    EmailAdapterDependency,
+    LinkPurpose,
+)
+from .errors import ErrorResponse, ServiceUnavailable
 
 router = APIRouter(tags=["identity"])
 _cookie_options = {"secure": True, "httponly": True, "samesite": "strict"}
@@ -30,6 +49,14 @@ _session_errors = {
 _invalid_input = {"model": ErrorResponse, "description": "Invalid input."}
 _csrf_denied = {"model": ErrorResponse, "description": "CSRF check failed."}
 _owner_required = {"model": ErrorResponse, "description": "Owner required."}
+_email_errors = {
+    403: _csrf_denied,
+    422: _invalid_input,
+    503: {"model": ErrorResponse, "description": "Identity unavailable."},
+}
+_link_headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+_logger = logging.getLogger("uvicorn.error.expense.email")
+BrowserSettings = Annotated[IdentitySettings, Depends(require_browser_origin)]
 
 
 class LoginInput(BaseModel):
@@ -56,6 +83,205 @@ class StaffState(AccountState):
     role: Literal["staff"]
     email: str
     status: Literal["pending", "active", "revoked"]
+
+
+class EmailInput(BaseModel):
+    """Accept an email in the same exact-match form used for sign-in."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    email: str = Field(
+        min_length=3,
+        max_length=254,
+        pattern=r"^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$",
+    )
+
+
+class RedeemInput(BaseModel):
+    """Accept a one-time credential and new password only in the body."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    credential: SecretStr = Field(min_length=43, max_length=43)
+    new_password: SecretStr = Field(min_length=1, max_length=4096)
+
+    @field_validator("credential")
+    @classmethod
+    def validate_credential(cls, value: SecretStr) -> SecretStr:
+        """Accept only the issued credential encoding."""
+        credential = value.get_secret_value()
+        if re.fullmatch(r"[A-Za-z0-9_-]{43}", credential) is None:
+            raise ValueError("Invalid credential.")
+        return value
+
+
+class AcceptInvitationInput(RedeemInput):
+    """Collect the staff member's name during activation."""
+
+    name: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=255),
+    ]
+
+
+class InvitationState(BaseModel):
+    """Return only the pending account ID and safe submission status."""
+
+    id: str
+    status: Literal["pending"] = "pending"
+    delivery_status: DeliveryOutcome
+
+
+class ResetAcknowledgement(BaseModel):
+    """Acknowledge requests without disclosing account or delivery state."""
+
+    message: str = "If the account is eligible, a reset link may be sent."
+
+
+class SignInNext(BaseModel):
+    """Direct the browser to sign in without issuing a session."""
+
+    next_path: Literal["/sign-in"] = "/sign-in"
+
+
+def _email_settings(settings: IdentitySettings) -> IdentityEmailSettings:
+    if settings.email is None:
+        raise HTTPException(status_code=503)
+    return settings.email
+
+
+def _redeem(
+    database: Database,
+    settings: IdentitySettings,
+    payload: RedeemInput,
+    purpose: LinkPurpose,
+    *,
+    name: str | None = None,
+) -> SignInNext:
+    password = payload.new_password.get_secret_value()
+    if len(password) < _email_settings(settings).minimum_password_length:
+        raise HTTPException(status_code=422)
+    try:
+        identity_service.redeem_link(
+            database, purpose, payload.credential.get_secret_value(),
+            password, name=name,
+        )
+    except identity_service.InvalidLink:
+        raise HTTPException(status_code=422) from None
+    return SignInNext()
+
+
+@router.post(
+    "/admin/invitations",
+    status_code=201,
+    response_model=InvitationState,
+    responses={
+        **_session_errors,
+        403: _owner_required,
+        409: {
+            "model": ErrorResponse, "description": "Account already exists."
+        },
+        422: _invalid_input,
+    },
+)
+async def invite_staff(
+    payload: EmailInput,
+    response: Response,
+    _owner: OwnerSession,
+    database: DatabaseDependency,
+    settings: BrowserSettings,
+    adapter: EmailAdapterDependency,
+) -> InvitationState:
+    """Create one pending invitation; never resend an existing one."""
+    try:
+        link = await run_in_threadpool(
+            identity_service.create_invitation,
+            database, payload.email,
+            _email_settings(settings).invitation_ttl_seconds,
+        )
+    except identity_service.AccountAlreadyExists:
+        raise HTTPException(status_code=409) from None
+    delivery = await adapter.send(
+        "invitation", payload.email, link.credential
+    )
+    try:
+        await run_in_threadpool(
+            identity_service.record_invitation_delivery,
+            database, link.link_id, delivery,
+        )
+    except ServiceUnavailable:
+        _logger.warning("identity_invitation_delivery_state_unavailable")
+    response.headers.update(_link_headers)
+    return InvitationState(id=link.account_id, delivery_status=delivery)
+
+
+@router.post(
+    "/auth/accept-invitation",
+    response_model=SignInNext,
+    responses=_email_errors,
+)
+def accept_invitation(
+    payload: AcceptInvitationInput,
+    response: Response,
+    database: DatabaseDependency,
+    settings: BrowserSettings,
+) -> SignInNext:
+    """Activate pending staff with the matching unexpired invitation."""
+    response.headers.update(_link_headers)
+    return _redeem(
+        database, settings, payload, "invitation", name=payload.name
+    )
+
+
+@router.post(
+    "/auth/request-reset",
+    status_code=202,
+    response_model=ResetAcknowledgement,
+    responses=_email_errors,
+)
+async def request_reset(
+    payload: EmailInput,
+    response: Response,
+    database: DatabaseDependency,
+    settings: BrowserSettings,
+    adapter: EmailAdapterDependency,
+) -> ResetAcknowledgement:
+    """Return the same acknowledgement for all valid email submissions."""
+    email = _email_settings(settings)
+    database_deadline = monotonic() + email.reset_database_timeout_seconds
+    response_deadline = database_deadline + email.timeout_seconds
+    try:
+        async with timeout(database_deadline - monotonic()):
+            link = await run_sync(
+                identity_service.create_reset_link,
+                database, payload.email, email.reset_ttl_seconds,
+                database_deadline, abandon_on_cancel=True,
+            )
+        if link is not None:
+            provider_budget = min(
+                email.timeout_seconds, response_deadline - monotonic()
+            )
+            async with timeout(provider_budget):
+                await adapter.send(
+                    "password_reset", payload.email, link.credential
+                )
+    except (ServiceUnavailable, TimeoutError):
+        _logger.warning("identity_reset_issuance_unavailable")
+    await sleep(max(0, response_deadline - monotonic()))
+    response.headers.update(_link_headers)
+    return ResetAcknowledgement()
+
+
+@router.post("/auth/reset", response_model=SignInNext, responses=_email_errors)
+def reset_password(
+    payload: RedeemInput,
+    response: Response,
+    database: DatabaseDependency,
+    settings: BrowserSettings,
+) -> SignInNext:
+    """Replace the password and revoke every previous session together."""
+    response.headers.update(_link_headers)
+    return _redeem(database, settings, payload, "password_reset")
 
 
 @router.post(

@@ -1,16 +1,19 @@
 """Manage identity credentials and staff records in transactions."""
 
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
+from hashlib import sha256
 from secrets import token_urlsafe
+from time import monotonic
 from uuid import uuid4
 
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
-from sqlalchemy import column, select, table, text
+from sqlalchemy import Connection, column, select, table, text
 from sqlalchemy.engine import RowMapping
+from sqlalchemy.exc import IntegrityError
 
 from .access import (
     SESSION_AUDIENCE,
@@ -20,6 +23,7 @@ from .access import (
 )
 from .config import IdentitySettings
 from .db import Database
+from .email_adapter import DeliveryOutcome, LinkPurpose
 
 _password_hasher = PasswordHasher()
 _account = table(
@@ -31,10 +35,38 @@ _account = table(
     column("status"),
     column("password_hash"),
 )
+_link = table(
+    "identity_link",
+    column("id"),
+    column("account_id"),
+    column("purpose"),
+    column("verifier"),
+    column("expires_at"),
+    column("used_at"),
+    column("invalidated_at"),
+    column("delivery_status"),
+)
 
 
 class InvalidCredentials(Exception):
     """Signal that credentials cannot establish an active session."""
+
+
+class AccountAlreadyExists(Exception):
+    """Block invitations to existing accounts, including pending accounts."""
+
+
+class InvalidLink(Exception):
+    """Signal an unusable link without exposing the reason."""
+
+
+@dataclass(frozen=True)
+class IssuedLink:
+    """Carry a verifier's transient credential to the email adapter."""
+
+    account_id: str
+    link_id: str
+    credential: str = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -190,3 +222,175 @@ def revoke_staff_account(database: Database, account_id: str) -> bool:
             parameters,
         )
     return True
+
+
+def _verifier(credential: str) -> bytes:
+    return sha256(credential.encode("ascii")).digest()
+
+
+def _save_link(
+    connection: Connection,
+    account_id: str,
+    purpose: LinkPurpose,
+    ttl_seconds: int,
+) -> IssuedLink:
+    credential = token_urlsafe(32)
+    link_id = uuid4().hex
+    connection.execute(
+        _link.insert().values(
+            id=link_id,
+            account_id=account_id,
+            purpose=purpose,
+            verifier=_verifier(credential),
+            expires_at=utc_now() + timedelta(seconds=ttl_seconds),
+        )
+    )
+    return IssuedLink(account_id, link_id, credential)
+
+
+def create_invitation(
+    database: Database, email: str, ttl_seconds: int
+) -> IssuedLink:
+    """Commit a new pending account and link before attempting delivery."""
+    email_key = email.encode("utf-8")
+    account_id = uuid4().hex
+    with identity_transaction(database) as connection:
+        try:
+            connection.execute(
+                _account.insert().values(
+                    id=account_id,
+                    email=email_key,
+                    name=email,
+                    role="staff",
+                    status="pending",
+                )
+            )
+        except IntegrityError:
+            existing = connection.execute(
+                select(_account.c.id).where(_account.c.email == email_key)
+            ).scalar_one_or_none()
+            if existing is not None:
+                raise AccountAlreadyExists from None
+            raise
+        return _save_link(connection, account_id, "invitation", ttl_seconds)
+
+
+def record_invitation_delivery(
+    database: Database, link_id: str, outcome: DeliveryOutcome
+) -> None:
+    """Record submission state without retaining provider or link secrets."""
+    with identity_transaction(database) as connection:
+        connection.execute(
+            _link.update()
+            .where(_link.c.id == link_id, _link.c.purpose == "invitation")
+            .values(delivery_status=outcome.value)
+        )
+
+
+def create_reset_link(
+    database: Database, email: str, ttl_seconds: int, deadline: float
+) -> IssuedLink | None:
+    """Issue a reset link only for active accounts without a live link."""
+    if monotonic() >= deadline:
+        raise TimeoutError
+    with identity_transaction(database) as connection:
+        account_id = connection.execute(
+            select(_account.c.id)
+            .where(
+                _account.c.email == email.encode("utf-8"),
+                _account.c.status == "active",
+            )
+            .with_for_update()
+        ).scalar_one_or_none()
+        if account_id is None:
+            return None
+
+        existing = connection.execute(
+            select(_link.c.id)
+            .where(
+                _link.c.account_id == account_id,
+                _link.c.purpose == "password_reset",
+                _link.c.expires_at > utc_now(),
+                _link.c.used_at.is_(None),
+                _link.c.invalidated_at.is_(None),
+            )
+            .limit(1)
+        ).scalar_one_or_none()
+        if existing is not None:
+            return None
+        if monotonic() >= deadline:
+            raise TimeoutError
+        issued = _save_link(
+            connection, account_id, "password_reset", ttl_seconds
+        )
+        if monotonic() >= deadline:
+            raise TimeoutError
+        return issued
+
+
+def redeem_link(
+    database: Database,
+    purpose: LinkPurpose,
+    credential: str,
+    password: str,
+    *,
+    name: str | None = None,
+) -> None:
+    """Consume a matching link and apply all account changes atomically."""
+    matches = (
+        _link.c.purpose == purpose,
+        _link.c.verifier == _verifier(credential),
+        _link.c.used_at.is_(None),
+        _link.c.invalidated_at.is_(None),
+    )
+    eligible = _account.c.status == "active"
+    if purpose == "invitation":
+        eligible = (_account.c.status == "pending") & (
+            _account.c.role == "staff"
+        )
+    with identity_transaction(database) as connection:
+        account_id = connection.execute(
+            select(_link.c.account_id)
+            .join(_account, _link.c.account_id == _account.c.id)
+            .where(*matches, _link.c.expires_at > utc_now(), eligible)
+        ).scalar_one_or_none()
+    if account_id is None:
+        raise InvalidLink
+    password_hash = _password_hasher.hash(password)
+
+    with identity_transaction(database) as connection:
+        account = connection.execute(
+            select(_account.c.id)
+            .where(_account.c.id == account_id, eligible)
+            .with_for_update()
+        ).scalar_one_or_none()
+        if account is None:
+            raise InvalidLink
+
+        now = utc_now()
+        consumed = connection.execute(
+            _link.update()
+            .where(
+                *matches,
+                _link.c.account_id == account_id,
+                _link.c.expires_at > now,
+            )
+            .values(used_at=now)
+        )
+        if consumed.rowcount != 1:
+            raise InvalidLink
+
+        update = _account.update().where(_account.c.id == account_id)
+        if purpose == "invitation":
+            update = update.values(status="active", name=name)
+        connection.execute(update.values(password_hash=password_hash))
+
+        if purpose == "password_reset":
+            connection.execute(
+                text(
+                    "UPDATE identity_session SET invalidated_at = :now "
+                    "WHERE account_id = :account_id "
+                    "AND invalidated_at IS NULL"
+                ),
+                {"now": now, "account_id": account_id},
+            )
