@@ -14,14 +14,16 @@ on its `data_lock_waits`, `data_locks`, and `threads` tables. With binary
 logging enabled, the disposable server may also need
 `log_bin_trust_function_creators=ON` to let a non-admin create triggers.
 Never point this fixture at a production server. If
-`EXPENSE_TEST_MYSQL_URL` is unset, the MySQL rollback and concurrency cases
-are skipped rather than tested on SQLite.
+`EXPENSE_TEST_MYSQL_URL` is unset, MySQL cases are skipped rather than tested
+on SQLite. Set it in the validation environment when the pass-rate gate
+requires every collected case to pass. Budget contention tests exercise both
+write orders: expense first and budget limit first.
 
 ## Transaction audit and budget evaluation
 
-- Apply `004_audit_and_month_locks` before deploying the new finance writers.
-  The prior application can run with the additive schema, but it cannot
-  produce evidence or honor the month locks. Quiesce prior writers during
+- Apply through `005_budgets_and_alerts` before deploying the new finance
+  writers. Older releases can run with the additive schema, but may not
+  record budget alerts or honor the month locks. Quiesce prior writers during
   rollout; if rolling back, keep the schema and disable financial writes
   until an audit-compatible version is restored. Do not downgrade away audit
   evidence as part of an application rollback. The audit schema downgrade
@@ -36,14 +38,17 @@ are skipped rather than tested on SQLite.
   the newest 50 events by default; set `limit` from 1 to 100. If the response
   includes `X-Next-Cursor`, pass its value as the `cursor` query parameter to
   fetch older events. Every page requires current reviewer authorization.
-- FEAT-004 registers a synchronous `budget_evaluator` when composing
-  `api.main.create_app`. It receives the same SQLAlchemy connection and the
-  prior/resulting expense scopes, with affected months already locked. Read
-  usage and write alerts on that connection only; do not commit, roll back,
-  enqueue, or perform external side effects. Budget commands must use
-  `api.finance.lock_reporting_months` before reading usage or changing a
-  budget, even when there is no budget or lock row yet. Under repeatable
-  read, do not establish a consistent snapshot before taking these locks.
+- The synchronous budget evaluator shares the financial write transaction and
+  its reporting-month locks. Grant the runtime principal `SELECT`, `INSERT`,
+  and `UPDATE` on `finance_budget` and only `SELECT` and `INSERT` on
+  `finance_budget_event`. Do not purge event deduplication evidence while its
+  scope and month can still trigger alerts. Schema downgrade refuses to discard
+  budgets or events.
+- Until ARC-OQ-009 is approved, creating a budget that would start at or above
+  a threshold returns `409` without saving or emitting events. Creation with
+  usage below both thresholds is valid. `GET` for a valid scope without a limit
+  returns `limit: null`; the month list contains configured scopes only.
+  Notifications are shared and read-only, with no per-user read state.
 
 ### Retention, holds, and restore
 

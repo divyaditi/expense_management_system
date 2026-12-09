@@ -37,6 +37,7 @@ _ERROR_STATUS = {
     "not_found": 404,
     "stale_version": 409,
     "category_name_taken": 409,
+    "budget_creation_policy_pending": 409,
 }
 
 RecordId = Annotated[str, StringConstraints(pattern=ID_PATTERN)]
