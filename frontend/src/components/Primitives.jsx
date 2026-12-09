@@ -113,6 +113,7 @@ export function ModalDialog({
     }
     const dialog = dialogRef.current;
     const trigger = document.activeElement;
+    const fallback = fallbackRef?.current;
     dialog.showModal();
     if (initialField) {
       dialog.querySelector(`[name="${initialField}"]`)?.focus();
@@ -123,7 +124,7 @@ export function ModalDialog({
         trigger.focus();
       }
       if (document.activeElement !== trigger || trigger === document.body) {
-        fallbackRef?.current?.focus();
+        fallback?.focus();
       }
     };
   }, [open, fallbackRef, initialField]);
