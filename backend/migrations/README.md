@@ -10,6 +10,10 @@ example `app = create_app(domain_routers=(expenses_router,))`. The factory
 adds the `/api/v1` prefix. Unknown `/api` URLs stay API 404s.
 API docs are off by default; `EXPENSE_DOCS_ENABLED=true` enables them.
 
+The financial records migration uses MySQL 8's `utf8mb4_0900_as_ci`
+collation for category uniqueness. The database compares trimmed names
+case-insensitively while preserving accent distinctions.
+
 ## Runtime settings and data boundaries
 
 - Set `EXPENSE_ENVIRONMENT` to `local`, `staging`, or `production` explicitly

@@ -13,7 +13,7 @@ export class ApiError extends Error {
 
 export function createApiClient({ getCsrfToken, csrfHeader = 'X-CSRF-Token', onSessionExpired } = {}) {
   return async function request(path, options = {}) {
-    const { json, notifySessionExpiry = true, ...init } = options;
+    const { json, notifySessionExpiry = true, rawResponse = false, ...init } = options;
     const url = new URL(path, window.location.origin);
 
     if (!path.startsWith('/api/') || url.origin !== window.location.origin
@@ -54,6 +54,10 @@ export function createApiClient({ getCsrfToken, csrfHeader = 'X-CSRF-Token', onS
       }
 
       throw error;
+    }
+
+    if (rawResponse) {
+      return response;
     }
 
     if (response.status === 204 || response.status === 205 || method === 'HEAD') {

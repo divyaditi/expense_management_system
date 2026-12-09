@@ -21,6 +21,8 @@ Environment = Literal["local", "staging", "production"]
 NonBlank = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1)
 ]
+MAX_MONEY_SCALE = 30
+MAX_MONEY_INTEGER_DIGITS = 19
 
 
 class DatabaseSettings(BaseModel):
@@ -44,7 +46,7 @@ class FinanceSettings(BaseModel):
     model_config = ConfigDict(hide_input_in_errors=True, frozen=True)
 
     currency: str = Field(pattern=r"^[A-Z]{3}$")
-    precision: int = Field(ge=0, le=30)
+    precision: int = Field(ge=0, le=MAX_MONEY_SCALE)
     calendar: Literal["calendar_month"]
     timezone: NonBlank
     cutover_date: date
@@ -140,6 +142,7 @@ class Settings(BaseSettings):
     identity: IdentitySettings | None = None
     finance: FinanceSettings | None = None
     finance_writes_enabled: bool = False
+    audit_reviewer_roles: frozenset[Literal["owner", "staff"]] = frozenset()
 
     @model_validator(mode="after")
     def validate_boundaries(self) -> "Settings":

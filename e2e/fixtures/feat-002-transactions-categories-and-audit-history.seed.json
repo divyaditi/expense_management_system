@@ -1,0 +1,292 @@
+{
+  "test_harness": {
+    "environment": "disposable_mysql_with_same_origin_https",
+    "reset_state_between_scenarios": true,
+    "initial_record_refs": ["travel", "supplies", "april-income", "may-income", "train-fare", "printer-paper"],
+    "initial_audit_events": [],
+    "session_setup": "Use separate browser contexts and real session issuance for synthetic accounts. Do not seed tokens, cookies or credentials from this file.",
+    "record_setup": "Load only the initial records unless a case specifies different starting state. Request bodies are submitted during journeys; expected records and events are assertions unless explicitly used for setup. For API-created entities, resolve the generated identifier from the confirmed response.",
+    "non_production_finance": {
+      "currency": "USD",
+      "precision": 2,
+      "timezone": "UTC",
+      "calendar": "calendar_month",
+      "cutover_date": "2030-04-01",
+      "launch_approval": false
+    },
+    "clock": {
+      "initial_at": "2030-05-03T09:00:00Z",
+      "edit_at": "2030-05-03T10:00:00Z",
+      "delete_at": "2030-05-03T10:05:00Z"
+    },
+    "prerequisites_by_tag": {
+      "prototype_finance_rules": "Configure the non-production finance profile only in the disposable workspace.",
+      "downstream_reporting": "Install reporting backed by the shared active-entry and period queries; check actual monthly and category totals on the first completed read after mutation confirmation, not a fixed sleep.",
+      "downstream_budget": "Install synchronous budget evaluation and enable a deterministic fault after a real related write on the shared database transaction.",
+      "controlled_write_failure": "Use authorized test-only fault injection in disposable MySQL and fresh reads after rollback; no public application controls.",
+      "approved_audit_access": "Supply and apply the explicit reviewer role policy approved under OQ-006 and ARC-OQ-007; do not infer roles from fixture names.",
+      "approved_retention": "Supply the approved ARC-OQ-007 classification, retention, disposition and hold rules and the authorized process. Derive clock checkpoints from those rules, not a fixture retention duration.",
+      "approved_restore": "Use an approved isolated restore procedure, a permitted backup, an authorized operator and pre-reopening reconciliation evidence.",
+      "post_restore_denial_policy": "The approved policy applied after restore must leave one supported role authorized and exclude another supported role. If both roles are approved and no explicitly approved transition preserves an authorized role while excluding the other, mark only the denial scenario pending, not passed."
+    },
+    "missing_prerequisite_result": "pending_not_passed"
+  },
+  "fixture_records": {
+    "owner-session": {
+      "account": { "id": "a0000000000000000000000000000001", "name": "Morgan Owner", "role": "owner" },
+      "test_harness": { "email": "owner@example.test", "status": "active" }
+    },
+    "staff-session": {
+      "account": { "id": "a0000000000000000000000000000002", "name": "Riley Staff", "role": "staff" },
+      "test_harness": { "email": "active.staff@example.test", "status": "active" }
+    },
+    "approved-reviewer-session": {
+      "test_harness": {
+        "account_ref_candidates": ["owner-session", "staff-session"],
+        "select_by": "approved_reviewer_roles",
+        "use_separate_browser_context": true
+      }
+    },
+    "denied-reviewer-session": {
+      "account": { "id": "f2000000000000000000000000000001", "name": "Casey Staff", "role": "staff" },
+      "test_harness": {
+        "email": "unapproved.reviewer@example.test",
+        "status": "active",
+        "use_separate_browser_context": true,
+        "denial_profile": "Use only for the default-denial case, with no reviewer roles enabled.",
+        "expected_default_status": 403
+      }
+    },
+    "default-audit-denial": {
+      "test_harness": {
+        "enabled_reviewer_roles": [],
+        "denied_session_ref": "denied-reviewer-session",
+        "setup_mutation_ref": "newer-printer-paper",
+        "setup_actor_ref": "staff-session",
+        "setup_clock": "2030-05-03T10:00:00Z",
+        "expected_existing_event_ref": "printer-paper-edit-event",
+        "setup": "Start with the initial records. Save the change through the normal transaction edit as Riley Staff and confirm the matching audit event is committed via an authorized fixture-side database read before opening audit in the separate denied browser context. Do not enable any reviewer roles."
+      }
+    },
+    "travel": {
+      "category": { "id": "f2000000000000000000000000000011", "name": "Travel" }
+    },
+    "supplies": {
+      "category": { "id": "f2000000000000000000000000000012", "name": "Supplies" }
+    },
+    "april-income": {
+      "transaction": {
+        "id": "f2000000000000000000000000000021", "type": "income",
+        "transaction_date": "2030-04-30", "amount": "1200.00", "category_id": null,
+        "description": "April retainer", "version": 1
+      }
+    },
+    "may-income": {
+      "transaction": {
+        "id": "f2000000000000000000000000000022", "type": "income",
+        "transaction_date": "2030-05-01", "amount": "1400.00", "category_id": null,
+        "description": "May retainer", "version": 1
+      }
+    },
+    "train-fare": {
+      "transaction": {
+        "id": "f2000000000000000000000000000023", "type": "expense",
+        "transaction_date": "2030-04-30", "amount": "80.00", "category_id": "f2000000000000000000000000000011",
+        "description": "Train fare", "version": 1
+      }
+    },
+    "printer-paper": {
+      "transaction": {
+        "id": "f2000000000000000000000000000024", "type": "expense",
+        "transaction_date": "2030-05-01", "amount": "40.00", "category_id": "f2000000000000000000000000000012",
+        "description": "Printer paper", "version": 1
+      }
+    },
+    "workshop-payment": {
+      "request_body": {
+        "type": "income", "transaction_date": "2030-04-30", "amount": "250.00",
+        "category_id": null, "description": "Workshop payment"
+      },
+      "test_harness": { "actor_ref": "owner-session", "expected_version": 1 }
+    },
+    "replacement-cable": {
+      "request_body": {
+        "type": "expense", "transaction_date": "2030-05-02", "amount": "30.00",
+        "category_id": "f2000000000000000000000000000012", "description": "Replacement cable"
+      },
+      "test_harness": { "actor_ref": "staff-session", "expected_version": 1 }
+    },
+    "invalid-cable-organizer": {
+      "request_body": {
+        "type": "expense", "transaction_date": "2030-05-02", "amount": "0.00",
+        "category_id": null, "description": "Cable organizer"
+      },
+      "test_harness": { "expected_form_field_errors": ["amount", "category_id"], "expected_api_field_errors": ["amount"], "expected_api_status": 422 }
+    },
+    "incomplete-cable-organizer": {
+      "request_body": {
+        "type": "expense", "amount": "15.00", "category_id": "f2000000000000000000000000000012",
+        "description": "Cable organizer"
+      },
+      "test_harness": { "expected_form_field_errors": ["transaction_date"], "expected_api_field_errors": ["transaction_date"], "expected_api_status": 422 }
+    },
+    "mileage": {
+      "create_request_body": { "name": "Mileage" },
+      "rename_request_body": { "name": "Local mileage" },
+      "test_harness": { "actor_ref": "owner-session", "observer_ref": "staff-session", "id_changes_on_rename": false }
+    },
+    "stationery": {
+      "create_request_body": { "name": "Stationery" },
+      "rename_request_body": { "name": "Office stationery" },
+      "test_harness": { "actor_ref": "staff-session", "observer_ref": "owner-session", "id_changes_on_rename": false }
+    },
+    "train-fare-move": {
+      "request_body": {
+        "expected_version": 1, "transaction_date": "2030-05-01", "category_id": "f2000000000000000000000000000012"
+      },
+      "test_harness": { "transaction_ref": "train-fare", "expected_version": 2 }
+    },
+    "newer-printer-paper": {
+      "request_body": { "expected_version": 1, "amount": "55.00" },
+      "expected_transaction": {
+        "id": "f2000000000000000000000000000024", "type": "expense",
+        "transaction_date": "2030-05-01", "amount": "55.00", "category_id": "f2000000000000000000000000000012",
+        "description": "Printer paper", "version": 2
+      },
+      "test_harness": { "transaction_ref": "printer-paper", "actor_for_conflict_ref": "owner-session", "actor_for_audit_ref": "staff-session" }
+    },
+    "stale-printer-paper": {
+      "edit_request_body": { "expected_version": 1, "amount": "60.00" },
+      "delete_request_headers": { "If-Match": "1" },
+      "test_harness": {
+        "actor_ref": "staff-session", "transaction_ref": "printer-paper",
+        "winning_mutation_ref": "newer-printer-paper", "expected_api_status": 409, "expected_error_code": "stale_version",
+        "reset_between_edit_and_delete": true
+      }
+    },
+    "printer-paper-edit-event": {
+      "audit_event": {
+        "id": "f2000000000000000000000000000031", "transaction_id": "f2000000000000000000000000000024",
+        "actor_id": "a0000000000000000000000000000002", "actor_name": "Riley Staff",
+        "occurred_at": "2030-05-03T10:00:00Z", "operation": "edit",
+        "before": {
+          "type": "expense", "transaction_date": "2030-05-01", "amount": "40.00",
+          "category_id": "f2000000000000000000000000000012", "category_name": "Supplies",
+          "description": "Printer paper", "version": 1
+        },
+        "after": {
+          "type": "expense", "transaction_date": "2030-05-01", "amount": "55.00",
+          "category_id": "f2000000000000000000000000000012", "category_name": "Supplies",
+          "description": "Printer paper", "version": 2
+        }
+      },
+      "test_harness": { "transaction_ref": "printer-paper", "actor_ref": "staff-session", "id_on_observed_write": "generated" }
+    },
+    "printer-paper-delete-event": {
+      "delete_request_headers": { "If-Match": "2" },
+      "audit_event": {
+        "id": "f2000000000000000000000000000032", "transaction_id": "f2000000000000000000000000000024",
+        "actor_id": "a0000000000000000000000000000001", "actor_name": "Morgan Owner",
+        "occurred_at": "2030-05-03T10:05:00Z", "operation": "delete",
+        "before": {
+          "type": "expense", "transaction_date": "2030-05-01", "amount": "55.00",
+          "category_id": "f2000000000000000000000000000012", "category_name": "Supplies",
+          "description": "Printer paper", "version": 2
+        },
+        "after": null
+      },
+      "test_harness": { "transaction_ref": "printer-paper", "actor_ref": "owner-session", "id_on_observed_write": "generated" }
+    },
+    "train-fare-delete-event": {
+      "audit_event": {
+        "id": "f2000000000000000000000000000033", "transaction_id": "f2000000000000000000000000000023",
+        "actor_id": "a0000000000000000000000000000001", "actor_name": "Morgan Owner",
+        "occurred_at": "2030-05-03T10:05:00Z", "operation": "delete",
+        "before": {
+          "type": "expense", "transaction_date": "2030-04-30", "amount": "80.00",
+          "category_id": "f2000000000000000000000000000011", "category_name": "Travel",
+          "description": "Train fare", "version": 1
+        },
+        "after": null
+      },
+      "test_harness": { "transaction_ref": "train-fare", "actor_ref": "owner-session" }
+    },
+    "reporting-expectations": {
+      "test_harness": {
+        "baseline": {
+          "2030-04": { "income": "1200.00", "spending": "80.00", "travel": "80.00", "supplies": "0.00" },
+          "2030-05": { "income": "1400.00", "spending": "40.00", "travel": "0.00", "supplies": "40.00" }
+        },
+        "after_creates": {
+          "2030-04": { "income": "1450.00", "spending": "80.00", "travel": "80.00", "supplies": "0.00" },
+          "2030-05": { "income": "1400.00", "spending": "70.00", "travel": "0.00", "supplies": "70.00" }
+        },
+        "after_move": {
+          "2030-04": { "income": "1200.00", "spending": "0.00", "travel": "0.00", "supplies": "0.00" },
+          "2030-05": { "income": "1400.00", "spending": "120.00", "travel": "0.00", "supplies": "120.00" }
+        },
+        "after_printer_paper_edit": { "2030-05": { "income": "1400.00", "spending": "55.00", "supplies": "55.00" } },
+        "after_printer_paper_delete": { "2030-05": { "income": "1400.00", "spending": "0.00", "supplies": "0.00" } }
+      }
+    },
+    "audit-write-failure": {
+      "test_harness": {
+        "actor_ref": "staff-session", "mutation_ref": "train-fare-move", "target_ref": "train-fare",
+        "fault": "Fail the next audit insert for this mutation after the expense move is staged, before budget evaluation and commit.",
+        "expected_api_status": 503,
+        "compare_after_failure": ["source row and version", "audit rows", "April and May active spending", "associated budget records if installed"]
+      }
+    },
+    "budget-write-failure": {
+      "test_harness": {
+        "actor_ref": "owner-session", "target_ref": "printer-paper", "mutation_ref": "newer-printer-paper",
+        "scope": { "month": "2030-05", "category_ref": "supplies", "limit": "60.00", "baseline_usage": "40.00", "baseline_alerts": [] },
+        "fault": "Raise a controlled application exception once after the 80 percent warning is written, with the source edit and audit insert already staged and before commit.",
+        "expected_api_status": 500,
+        "compare_after_failure": ["source row and version", "audit rows", "May active spending", "budget evaluation records and alerts"]
+      }
+    },
+    "retention-disposition": {
+      "test_harness": {
+        "approval_required": true,
+        "start_inactive_transaction_refs": ["printer-paper", "train-fare"],
+        "seed_audit_event_refs": ["printer-paper-edit-event", "printer-paper-delete-event", "train-fare-delete-event"],
+        "initial_state": "Use the deletion snapshots as the last active values; set each source row's deletion time from its event and increment its version for the soft delete.",
+        "unheld_event_ref": "printer-paper-delete-event",
+        "held_event_ref": "train-fare-delete-event",
+        "hold_state": "active_until_authorized_release",
+        "checkpoints": ["last supported instant before the approved boundary for Printer paper", "first instant after both deletion records are due and the approved disposition run is complete"],
+        "copy_expectation": "Apply the approved lifecycle to unheld copies without assuming immediate physical removal; preserve held copies."
+      }
+    },
+    "isolated-restore": {
+      "test_harness": {
+        "approval_required": true,
+        "disposition_case_ref": "retention-disposition",
+        "backup_point": "After both deletes and hold placement, before approved disposition of Printer paper evidence.",
+        "restore_point": "After approved Printer paper disposition, while the Train fare hold is still active.",
+        "reviewer_session_ref": "approved-reviewer-session",
+        "reopen_condition": "Verify the restored point, reconcile dispositions, holds and current reviewer roles, and record operator approval before access or writes are restored."
+      }
+    },
+    "isolated-restore-denial": {
+      "test_harness": {
+        "restore_case_ref": "isolated-restore",
+        "reviewer_session_ref": "approved-reviewer-session",
+        "denied_account_ref_candidates": ["owner-session", "staff-session"],
+        "select_denied_by": "role excluded by the approved post-restore reviewer policy",
+        "use_separate_browser_context": true,
+        "held_event_ref": "train-fare-delete-event",
+        "expected_denied_status": 403,
+        "setup": "Use the same applied policy for both signed-in accounts. Verify that the approved reviewer can read the held event before attempting access as the excluded role. Apply a role-policy transition only if explicitly approved and it still permits the authorized reviewer to read the event.",
+        "missing_eligible_session_result": "pending_not_passed"
+      }
+    }
+  },
+  "scenarios": {
+    "FAC-001": ["owner-session", "staff-session", "travel", "supplies", "april-income", "may-income", "train-fare", "printer-paper", "workshop-payment", "replacement-cable", "invalid-cable-organizer", "incomplete-cable-organizer", "reporting-expectations"],
+    "FAC-002": ["owner-session", "staff-session", "travel", "supplies", "mileage", "stationery", "train-fare", "train-fare-move", "printer-paper", "newer-printer-paper", "stale-printer-paper", "reporting-expectations"],
+    "FAC-003": ["owner-session", "staff-session", "approved-reviewer-session", "denied-reviewer-session", "default-audit-denial", "supplies", "may-income", "printer-paper", "newer-printer-paper", "printer-paper-edit-event", "printer-paper-delete-event", "reporting-expectations"],
+    "FAC-004": ["owner-session", "staff-session", "approved-reviewer-session", "travel", "supplies", "train-fare", "train-fare-move", "printer-paper", "newer-printer-paper", "printer-paper-edit-event", "printer-paper-delete-event", "train-fare-delete-event", "reporting-expectations", "audit-write-failure", "budget-write-failure", "retention-disposition", "isolated-restore", "isolated-restore-denial"]
+  }
+}
