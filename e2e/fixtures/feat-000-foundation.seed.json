@@ -1,0 +1,137 @@
+{
+  "fixture_records": {
+    "local-preview": {
+      "test_harness": {
+        "environment": "local_preview",
+        "workspace_origin": "http://127.0.0.1:4173",
+        "api_origin": "http://127.0.0.1:8000",
+        "workspace_path": "/",
+        "business_data_enabled": false,
+        "database_configured": false
+      }
+    },
+    "health-response": {
+      "test_harness": {
+        "method": "GET",
+        "path": "/api/health",
+        "expected_http_status": 200,
+        "send_session": false
+      },
+      "response_body": {
+        "status": "ok"
+      }
+    },
+    "api-served-build": {
+      "test_harness": {
+        "environment": "local_api_serving_production_build",
+        "workspace_origin": "http://127.0.0.1:8000",
+        "api_origin": "http://127.0.0.1:8000",
+        "workspace_path": "/",
+        "unknown_workspace_path": "/unknown-workspace-page",
+        "missing_asset_path": "/assets/missing-foundation-asset.js",
+        "unknown_api_path": "/api/v1/unknown-foundation-route",
+        "separate_frontend_server": false
+      }
+    },
+    "wide-viewport": {
+      "test_harness": {
+        "viewport": { "width": 1440, "height": 900 },
+        "navigation_layout": "side_rail"
+      }
+    },
+    "narrow-viewport": {
+      "test_harness": {
+        "viewport": { "width": 390, "height": 844 },
+        "navigation_layout": "compact_top"
+      }
+    },
+    "shared-controls-preview": {
+      "test_harness": {
+        "environment": "isolated_component_host",
+        "field_label": "Reference name",
+        "field_hint": "Enter a short reference name.",
+        "invalid_value": "",
+        "field_error": "Enter a reference name.",
+        "dialog_title": "Discard changes?",
+        "dialog_description": "Your unsaved changes will be lost.",
+        "opening_control_label": "Discard changes",
+        "fallback_focus_label": "Return to editor"
+      }
+    },
+    "controlled-health-check": {
+      "test_harness": {
+        "hold_response_until_pending_is_observed": true,
+        "first_attempt_http_status": 503,
+        "retry_response_ref": "health-response",
+        "expected_pending_label": "Checking connection",
+        "expected_failure_label": "API unreachable",
+        "expected_success_label": "API reachable"
+      }
+    },
+    "release-evidence": {
+      "test_harness": {
+        "minimum_scoped_backend_line_coverage_percent": 80,
+        "required_evidence": ["build", "lint", "tests", "scoped_backend_coverage", "dependency_scan", "sbom"],
+        "blocking_dependency_severities": ["high", "critical"],
+        "untriaged_dependency_findings_block_promotion": true,
+        "business_logic_scope_source": "approved_release_scope",
+        "workload_and_timing_source": "approved_launch_and_growth_profiles",
+        "user_visible_latency_percentile": 95,
+        "unavailable_or_unapproved_gate_status": "pending"
+      }
+    },
+    "isolated-staging": {
+      "test_harness": {
+        "environment": "isolated_staging",
+        "database_engine": "MySQL",
+        "data_classification": "synthetic_only",
+        "production_traffic_enabled": false,
+        "outbound_email_enabled": false,
+        "execution_requires_approved_infrastructure_and_operator": true,
+        "rollback_keeps_migrated_database": true,
+        "rollback_expected_intact_record_ids": ["synthetic-retained", "synthetic-acknowledged"],
+        "restoration_target": "separate_instance"
+      }
+    },
+    "synthetic-commit-ledger": {
+      "test_harness": {
+        "purpose": "Fixed drill inputs and expected evidence, not observed recovery results",
+        "commits": [
+          { "id": "commit-a", "committed_at": "2026-09-15T08:00:00Z", "record_id": "synthetic-retained", "case": "pre_existing" },
+          { "id": "commit-b", "committed_at": "2026-09-15T08:30:00Z", "record_id": "synthetic-expired", "case": "due_for_deletion_under_approved_rules" },
+          { "id": "commit-c", "committed_at": "2026-09-15T09:00:00Z", "record_id": "synthetic-held", "case": "on_hold_under_approved_rules" },
+          { "id": "commit-d", "committed_at": "2026-09-15T09:30:00Z", "record_id": "synthetic-acknowledged", "case": "candidate_acknowledged_write" },
+          { "id": "commit-e", "committed_at": "2026-09-15T09:45:00Z", "record_id": "synthetic-after-target", "case": "after_selected_restore_point" }
+        ],
+        "selected_restore_point_at": "2026-09-15T09:35:00Z",
+        "service_lost_at": "2026-09-15T10:00:00Z",
+        "failure_point_at": "2026-09-15T10:00:00Z",
+        "expected_recovery_evidence": {
+          "restored_commit_ids_before_policy_checks": ["commit-a", "commit-b", "commit-c", "commit-d"],
+          "commit_ids_absent_after_point_in_time_restore": ["commit-e"],
+          "newest_recoverable_commit_id": "commit-d",
+          "expected_recovery_point_gap_minutes": 30,
+          "maximum_recovery_point_gap_minutes": 60,
+          "maximum_recovery_time_minutes": 240,
+          "verification_deadline_at": "2026-09-15T14:00:00Z",
+          "record_ids_not_re_exposed_after_policy_checks": ["synthetic-expired"],
+          "record_ids_preserved_on_hold": ["synthetic-held"],
+          "policy_source": "approved_retention_deletion_and_hold_rules",
+          "required_actual_evidence": [
+            "restore_timestamps",
+            "restored_commit_comparison",
+            "measured_recovery_point_gap",
+            "measured_recovery_time_through_verification",
+            "health_and_workflow_results",
+            "retention_deletion_and_hold_results"
+          ]
+        }
+      }
+    }
+  },
+  "scenarios": {
+    "FAC-001": ["local-preview", "health-response", "api-served-build"],
+    "FAC-002": ["local-preview", "wide-viewport", "narrow-viewport", "shared-controls-preview", "controlled-health-check", "health-response"],
+    "FAC-003": ["release-evidence", "isolated-staging", "synthetic-commit-ledger"]
+  }
+}
