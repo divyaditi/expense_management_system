@@ -32,6 +32,7 @@ from .finance import BudgetEvaluator, RecordError
 from .identity import router as identity_router
 from .records import record_error
 from .records import router as records_router
+from .reporting import router as reporting_router
 
 __all__ = ["app", "create_app", "get_database"]
 
@@ -98,6 +99,7 @@ def create_app(
     api_v1.include_router(records_router)
     api_v1.include_router(audit_router)
     api_v1.include_router(budgets_router)
+    api_v1.include_router(reporting_router)
     for router in domain_routers:
         api_v1.include_router(router)
     server.include_router(api_v1)
