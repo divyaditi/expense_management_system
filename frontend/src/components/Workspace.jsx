@@ -1,0 +1,96 @@
+import { useEffect, useState } from 'react';
+
+function BrandMark() {
+  return (
+    <span className="brand-mark" aria-hidden="true">
+      <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M4 5h16v14H4z M8 15l3-3 2 2 3-4" />
+      </svg>
+    </span>
+  );
+}
+
+export default function Workspace({ groups, route, currency, children }) {
+  const [theme, setTheme] = useState('light');
+  const darkMode = theme === 'dark';
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const previous = root.getAttribute('data-bs-theme');
+    root.setAttribute('data-bs-theme', theme);
+
+    return () => {
+      if (previous === null) {
+        root.removeAttribute('data-bs-theme');
+      } else {
+        root.setAttribute('data-bs-theme', previous);
+      }
+    };
+  }, [theme]);
+
+  return (
+    <div className="workspace">
+      <a className="skip-link" href="#main-content">Skip to main content</a>
+      <aside className="workspace-rail">
+        <div className="workspace-brand">
+          <BrandMark />
+          <span><strong>Smart Expense</strong><small>Management</small></span>
+        </div>
+        <nav aria-label="Workspace" className="workspace-nav">
+          {groups.map(({ label, routes }) => (
+            <div className="nav-group" key={label}>
+              <p className="nav-label">{label}</p>
+              <ul>
+                {routes.map(({ path, title }) => (
+                  <li key={path}>
+                    <a href={path} aria-current={path === route?.path ? 'page' : undefined}>
+                      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20"
+                        fill="none" stroke="currentColor" strokeWidth="1.4">
+                        <rect x="3" y="3" width="5" height="5" rx="1" />
+                        <rect x="12" y="3" width="5" height="5" rx="1" />
+                        <rect x="3" y="12" width="5" height="5" rx="1" />
+                        <rect x="12" y="12" width="5" height="5" rx="1" />
+                      </svg>
+                      {title}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </nav>
+        <footer className="rail-footer">
+          <span className="currency-mark" aria-hidden="true">¤</span>
+          <span><small>Business currency</small><strong>{currency ?? 'Not configured'}</strong></span>
+        </footer>
+      </aside>
+      <div className="workspace-body">
+        <header className="top-bar">
+          <nav aria-label="Breadcrumb">
+            <ol>
+              <li>Workspace</li>
+              <li aria-hidden="true">/</li>
+              <li aria-current="page">{route?.title ?? 'Page not found'}</li>
+            </ol>
+          </nav>
+          <button
+            type="button"
+            className="btn btn-shell theme-toggle"
+            aria-pressed={darkMode}
+            onClick={() => setTheme(darkMode ? 'light' : 'dark')}
+          >
+            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"
+              fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+              <path d="M20.5 15A8.7 8.7 0 0 1 9 3.5 8.8 8.8 0 1 0 20.5 15Z" />
+            </svg>
+            Dark mode
+          </button>
+        </header>
+        <main id="main-content" className="main-content" tabIndex={-1}>
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}
