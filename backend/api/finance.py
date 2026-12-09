@@ -5,7 +5,7 @@ from calendar import monthrange
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
@@ -23,7 +23,8 @@ from .errors import ServiceUnavailable
 
 TransactionType = Literal["income", "expense"]
 MIN_TRANSACTION_DATE = date(1000, 1, 1)
-_MONTH = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
+MONTH_PATTERN = r"^[0-9]{4}-(?:0[1-9]|1[0-2])$"
+_MONTH = re.compile(MONTH_PATTERN)
 _AMOUNT = re.compile(
     rf"[0-9]{{1,{MAX_MONEY_INTEGER_DIGITS}}}(?:\.[0-9]+)?"
 )
@@ -161,8 +162,12 @@ def active_entries(
     fields = transaction.c
     query = select(transaction).where(
         fields.deleted_at.is_(None),
-        fields.transaction_date.between(period.start, period.end),
+        fields.transaction_date >= period.start,
     )
+    if period.end < date.max:
+        query = query.where(
+            fields.transaction_date < period.end + timedelta(days=1)
+        )
     if entry_type is not None:
         query = query.where(fields.type == entry_type)
     if category_id is not None:
