@@ -25,7 +25,10 @@ from .errors import (
     service_error,
     validation_error,
 )
+from .finance import RecordError
 from .identity import router as identity_router
+from .records import record_error
+from .records import router as records_router
 
 __all__ = ["app", "create_app", "get_database"]
 
@@ -65,10 +68,12 @@ def create_app(
         swagger_ui_oauth2_redirect_url=None,
     )
     server.state.identity = settings.identity
+    server.state.finance = settings.finance
     server.add_middleware(RequestTelemetry)
     server.add_exception_handler(HTTPException, http_error)
     server.add_exception_handler(RequestValidationError, validation_error)
     server.add_exception_handler(ServiceUnavailable, service_error)
+    server.add_exception_handler(RecordError, record_error)
 
     @server.get(
         "/api/health",
@@ -84,6 +89,7 @@ def create_app(
 
     api_v1 = APIRouter(prefix="/api/v1")
     api_v1.include_router(identity_router)
+    api_v1.include_router(records_router)
     for router in domain_routers:
         api_v1.include_router(router)
     server.include_router(api_v1)
