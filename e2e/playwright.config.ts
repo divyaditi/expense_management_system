@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 import { foundationSeed } from './support/foundation';
 import { identityOrigin } from './support/identity-origin';
+import { recordsOrigin } from './support/records-origin';
 
 const preview = foundationSeed('FAC-001', 'local-preview').test_harness;
 const production = foundationSeed('FAC-001', 'api-served-build').test_harness;
@@ -19,6 +20,15 @@ export default defineConfig({
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: [
+    {
+      command: `bash ../e2e/support/start-foundation.sh records ${new URL(recordsOrigin).port}`,
+      cwd: '../backend',
+      url: `${recordsOrigin}/api/health`,
+      ignoreHTTPSErrors: true,
+      stdout: 'pipe',
+      reuseExistingServer: false,
+      timeout: 180000,
+    },
     {
       command: `bash ../e2e/support/start-foundation.sh identity ${new URL(identityOrigin).port}`,
       cwd: '../backend',
