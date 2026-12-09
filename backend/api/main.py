@@ -15,6 +15,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
 
+from .access import get_database
 from .config import Settings
 from .db import Database
 from .errors import (
@@ -24,6 +25,9 @@ from .errors import (
     service_error,
     validation_error,
 )
+from .identity import router as identity_router
+
+__all__ = ["app", "create_app", "get_database"]
 
 _frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
@@ -32,11 +36,6 @@ class Health(BaseModel):
     """Report process liveness without configuration or database details."""
 
     status: Literal["ok"] = "ok"
-
-
-def get_database(request: Request) -> Database:
-    """Resolve the lifespan-owned database for a request dependency."""
-    return request.app.state.database
 
 
 def create_app(
@@ -65,6 +64,7 @@ def create_app(
         openapi_url="/api/openapi.json" if settings.docs_enabled else None,
         swagger_ui_oauth2_redirect_url=None,
     )
+    server.state.identity = settings.identity
     server.add_middleware(RequestTelemetry)
     server.add_exception_handler(HTTPException, http_error)
     server.add_exception_handler(RequestValidationError, validation_error)
@@ -83,6 +83,7 @@ def create_app(
         return Health()
 
     api_v1 = APIRouter(prefix="/api/v1")
+    api_v1.include_router(identity_router)
     for router in domain_routers:
         api_v1.include_router(router)
     server.include_router(api_v1)
