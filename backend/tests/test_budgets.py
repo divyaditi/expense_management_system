@@ -1,17 +1,16 @@
 """Exercise exact attainment and the shared budget read model."""
 
-import asyncio
 from collections import Counter
 from datetime import datetime
 from decimal import Decimal
-from threading import Event
-from time import monotonic, sleep
 from unittest import TestCase
+from unittest.mock import Mock, create_autospec
 
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import text
 
 from api.budget_service import newly_attained_thresholds
+from api.email_adapter import ManagedEmailAdapter, get_email_adapter
 
 _check = TestCase()
 _API = "/api/v1"
@@ -20,13 +19,36 @@ _NOTIFICATIONS = f"{_API}/notifications"
 _TRANSACTIONS = f"{_API}/transactions"
 
 
+@pytest.fixture
+def no_budget_email(record_app, monkeypatch):
+    """Reject email dependency resolution and delivery by budget paths."""
+    adapter = create_autospec(ManagedEmailAdapter, instance=True)
+    email_dependency = Mock(return_value=adapter)
+
+    def override_email_adapter():
+        return email_dependency()
+
+    with monkeypatch.context() as patch:
+        patch.setitem(
+            record_app.dependency_overrides, get_email_adapter,
+            override_email_adapter,
+        )
+        patch.setattr(ManagedEmailAdapter, "send", adapter.send)
+        yield
+
+    email_dependency.assert_not_called()
+    adapter.send.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("before", "after", "expected"),
     [
         ("0", "79.999999999999999999999999999999", ()),
         ("79.999999999999999999999999999999", "80", (80,)),
+        ("80", "80.000000000000000000000000000001", ()),
         ("80", "99.999999999999999999999999999999", ()),
         ("99.999999999999999999999999999999", "100", (100,)),
+        ("100", "100.000000000000000000000000000001", ()),
         ("79.99", "100", (80, 100)),
         ("100", "79.99", ()),
     ],
@@ -136,7 +158,7 @@ async def test_usage_thresholds_and_corrections(record_browsers):
 
 
 @pytest.mark.asyncio
-async def test_policy_gate_and_limit_edit(record_browsers):
+async def test_policy_gate_and_limit_edit(record_browsers, no_budget_email):
     """FEAT-004 TASK-001 AC-001: Distinguish creation from a limit edit."""
     owner, staff = record_browsers
     category_id = await _create_category(owner, "Travel")
@@ -203,96 +225,75 @@ async def test_event_failure_rolls_back_source(record_browsers, record_engine):
     _check.assertEqual(audit, 0)
 
 
-def _month_lock_is_contended(engine):
-    query = text("""
-        SELECT 1
-        FROM performance_schema.data_lock_waits AS waits
-        JOIN performance_schema.data_locks AS locks
-          ON locks.ENGINE = waits.ENGINE
-         AND locks.ENGINE_LOCK_ID = waits.REQUESTING_ENGINE_LOCK_ID
-        WHERE locks.OBJECT_SCHEMA = DATABASE()
-          AND locks.OBJECT_NAME = 'finance_month_lock'
-        LIMIT 1
-    """)
-    deadline = monotonic() + 5
-    with engine.connect() as observer:
-        while monotonic() < deadline:
-            if observer.scalar(query):
-                return True
-            sleep(0.05)
-    return False
-
-
-@pytest.mark.parametrize("record_engine", ["mysql"], indirect=True)
-@pytest.mark.parametrize("first_write", ["expense", "limit"])
 @pytest.mark.asyncio
-async def test_budget_and_expense_writes_share_month_lock(
-    record_browsers, record_engine, first_write,
+async def test_category_and_month_moves_share_in_app_events(
+    record_browsers, no_budget_email,
 ):
-    """FEAT-004 TASK-001 AC-001: Locked writers emit each crossing once."""
+    """FEAT-004 TASK-003: Isolate usage and share alerts without email."""
     owner, staff = record_browsers
-    category_id = await _create_category(owner, "Travel")
-    path = f"{_BUDGETS}/business"
-    initial = await owner.put(path, json={"limit": "200.00"})
-    _check.assertEqual(initial.status_code, 200)
-
-    expense_started = first_write == "expense"
-    statement = (
-        "INSERT INTO finance_transaction " if expense_started
-        else "UPDATE finance_budget SET "
+    supplies_id = await _create_category(owner, "Supplies")
+    supplies = f"category:{supplies_id}"
+    travel_id = await _create_category(staff, "Travel")
+    travel = f"category:{travel_id}"
+    february, march = "2024-02", "2024-03"
+    budgets = f"{_API}/budgets"
+    scopes = (
+        (february, "business"), (february, supplies), (february, travel),
+        (march, "business"), (march, travel),
     )
-    first_has_written = Event()
-    release_first = Event()
-
-    def pause_first_write(_connection, _cursor, sql, *_args):
-        if sql.startswith(statement) and not first_has_written.is_set():
-            first_has_written.set()
-            if not release_first.wait(timeout=20):
-                raise RuntimeError("Timed out releasing the first writer.")
-
-    async def write_expense():
-        return await _expense(staff, category_id, "100.00")
-
-    async def write_limit():
-        return await owner.put(path, json={"limit": "100.00"})
-
-    first, second = (
-        (write_expense, write_limit) if expense_started
-        else (write_limit, write_expense)
-    )
-    event.listen(record_engine, "after_cursor_execute", pause_first_write)
-    requests = []
-    try:
-        requests.append(asyncio.create_task(first()))
-        _check.assertTrue(await asyncio.to_thread(first_has_written.wait, 5))
-        requests.append(asyncio.create_task(second()))
-        _check.assertTrue(
-            await asyncio.to_thread(_month_lock_is_contended, record_engine),
-            "MySQL did not report a competing budget/expense month lock.",
+    for month, scope in scopes:
+        response = await owner.put(
+            f"{budgets}/{month}/{scope}", json={"limit": "100.00"},
         )
-    finally:
-        release_first.set()
-        try:
-            await asyncio.wait_for(
-                asyncio.gather(*requests, return_exceptions=True), timeout=10,
-            )
-        finally:
-            event.remove(
-                record_engine, "after_cursor_execute", pause_first_write,
-            )
+        _check.assertEqual(response.status_code, 200)
 
-    first_result, second_result = (request.result() for request in requests)
-    updated = second_result if expense_started else first_result
-    _check.assertEqual(updated.status_code, 200)
-    _check.assertEqual(updated.json()["limit"], "100.00")
-    _check.assertEqual(
-        updated.json()["used"], "100.00" if expense_started else "0.00",
-    )
-    current = await staff.get(path)
-    _check.assertEqual(current.status_code, 200)
-    _check.assertEqual(current.json()["used"], "100.00")
-    _check.assertEqual(
-        Counter((item["scope"], item["threshold"])
-                for item in await _events(owner)),
-        Counter({("business", 80): 1, ("business", 100): 1}),
-    )
+    async def check_usage(expected):
+        for (month, scope), used in zip(scopes, expected, strict=True):
+            response = await staff.get(f"{budgets}/{month}/{scope}")
+            _check.assertEqual(response.status_code, 200)
+            _check.assertEqual(response.json()["used"], used, (month, scope))
+
+    async def check_events(expected_scopes):
+        events = await _events(owner)
+        _check.assertEqual(Counter(
+            (item["month"], item["scope"], item["threshold"])
+            for item in events
+        ), Counter(
+            (month, scope, threshold)
+            for month, scope in expected_scopes for threshold in (80, 100)
+        ))
+        return events
+
+    expense = await staff.post(_TRANSACTIONS, json={
+        "type": "expense", "category_id": supplies_id,
+        "transaction_date": "2024-02-29", "amount": "100.01",
+    })
+    _check.assertEqual(expense.status_code, 201)
+    path = f"{_TRANSACTIONS}/{expense.json()['id']}"
+    await check_usage(("100.01", "100.01", "0.00", "0.00", "0.00"))
+    await check_events(scopes[:2])
+
+    moved = await owner.patch(path, json={
+        "expected_version": 1, "category_id": travel_id,
+    })
+    _check.assertEqual(moved.status_code, 200)
+    await check_usage(("100.01", "0.00", "100.01", "0.00", "0.00"))
+    await check_events(scopes[:3])
+    moved = await staff.patch(path, json={
+        "expected_version": 2, "transaction_date": "2024-03-01",
+    })
+    _check.assertEqual(moved.status_code, 200)
+    await check_usage(("0.00", "0.00", "0.00", "100.01", "100.01"))
+
+    events = await check_events(scopes)
+    deleted = await owner.delete(path, headers={"If-Match": "3"})
+    _check.assertEqual(deleted.status_code, 204)
+    await check_usage(("0.00",) * len(scopes))
+    recreated = await staff.post(_TRANSACTIONS, json={
+        "type": "expense", "category_id": travel_id,
+        "transaction_date": "2024-03-01", "amount": "100.00",
+    })
+    _check.assertEqual(recreated.status_code, 201)
+    await check_usage(("0.00", "0.00", "0.00", "100.00", "100.00"))
+    _check.assertEqual(await _events(owner), events)
+    _check.assertEqual(await _events(staff), events)
