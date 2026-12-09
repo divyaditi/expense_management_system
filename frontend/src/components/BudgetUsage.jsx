@@ -37,8 +37,10 @@ export default function BudgetUsage({ budget, onEdit }) {
           <Status tone={tone}>{status}</Status>
         </div>
       </div>
-      <button type="button" className="btn btn-shell" aria-label={`Edit limit for ${scopeLabel}`}
-        onClick={() => onEdit(budget)}>Edit limit</button>
+      {onEdit && (
+        <button type="button" className="btn btn-shell" aria-label={`Edit limit for ${scopeLabel}`}
+          onClick={() => onEdit(budget)}>Edit limit</button>
+      )}
     </li>
   );
 }

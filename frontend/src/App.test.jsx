@@ -41,10 +41,19 @@ function openPage(url, options) {
 
 beforeEach(() => {
   fetchMock.mockReset();
-  globalThis.fetch = (path, options) => (
-    path === '/api/v1/transaction-audit/capability' ? Promise.resolve(reply({ can_review: false }))
-      : fetchMock(path, options)
-  );
+  globalThis.fetch = async (path, options) => {
+    if (path === '/api/v1/transaction-audit/capability') {
+      return reply({ can_review: false });
+    }
+    if (path === '/api/v1/dashboard/2026-04') {
+      return reply({
+        month: '2026-04', currency: 'USD', income_total: '0.00', expense_total: '0.00',
+        entry_counts: { income: 0, expense: 0 }, week_buckets: [], category_spending: [],
+        budget_usage: [],
+      });
+    }
+    return fetchMock(path, options);
+  };
   dialog.showModal = function showModal() { this.setAttribute('open', ''); };
   dialog.close = function close() { this.removeAttribute('open'); };
 });
@@ -63,6 +72,7 @@ test('the signed-in overview exposes a focusable skip target and native theme to
   openPage('/');
   await screen.findByRole('heading', { name: 'Overview' });
 
+  await screen.findByText('No transactions this month.');
   const main = screen.getByRole('main');
   const skipLink = screen.getByRole('link', { name: 'Skip to main content' });
   expect(skipLink.getAttribute('href')).toBe(`#${main.id}`);
@@ -72,7 +82,7 @@ test('the signed-in overview exposes a focusable skip target and native theme to
   const navigation = screen.getByRole('navigation', { name: 'Workspace' });
   const links = within(navigation).getAllByRole('link');
   expect(links.map((link) => link.getAttribute('href'))).toEqual([
-    '/', '/transactions', '/categories', '/budgets', '/alerts',
+    '/dashboard', '/reports', '/transactions', '/categories', '/budgets', '/alerts',
   ]);
   expect(links[0].getAttribute('aria-current')).toBe('page');
 
@@ -80,6 +90,203 @@ test('the signed-in overview exposes a focusable skip target and native theme to
   fireEvent.click(toggle);
   expect(toggle.getAttribute('aria-pressed')).toBe('true');
   expect(document.documentElement.getAttribute('data-bs-theme')).toBe('dark');
+});
+
+/** FEAT-003, TASK-003, AC-003: both roles see shared totals and can correct the selected month. */
+test.each([ownerAccount, staffAccount])('$role can review and correct a selected month', async (account) => {
+  const month = '2026-03';
+  const category = { id: 'travel', name: 'Travel' };
+  let record = {
+    id: 'fare', transaction_date: `${month}-06`, type: 'expense', amount: '20.00',
+    category_id: category.id, description: 'Train fare', version: 1,
+  };
+  fetchMock.mockImplementation(async (path, options) => {
+    if (path === '/api/v1/auth/session') {
+      return session(account);
+    }
+    if (path === '/api/v1/categories') {
+      return reply([category]);
+    }
+    if (path === '/api/v1/transactions/fare' && options.method === 'PATCH') {
+      const change = JSON.parse(options.body);
+      expect(change).toMatchObject({ expected_version: 1, amount: '15.00' });
+      record = { ...record, ...change, version: 2 };
+      return reply(record);
+    }
+    if (path === `/api/v1/transactions?month=${month}`) {
+      return reply({ month, currency: 'USD', entries: [record] });
+    }
+    if (path === `/api/v1/reports/${month}` || path === '/api/v1/reports/2026-04') {
+      const selected = path.endsWith(month);
+      return reply({
+        month: path.split('/').at(-1), currency: 'USD', income_total: '100.00',
+        expense_total: selected ? record.amount : '0.00', category_spending: selected
+          ? [{ category_id: category.id, label: category.name, amount: record.amount }] : [],
+      });
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  });
+
+  openPage('/reports');
+  await screen.findByRole('heading', { name: 'No expenses this month' });
+  const selector = screen.getByLabelText('Reporting month');
+  selector.focus();
+  fireEvent.change(selector, { target: { value: month } });
+  expect(document.activeElement).toBe(selector);
+  const region = await screen.findByRole('region', { name: `Spending by category for ${month}` });
+  expect(within(region).getByRole('cell', { name: 'USD 20.00' })).toBeTruthy();
+  expect(within(region).getByRole('cell', { name: '100.00%' })).toBeTruthy();
+  const transactions = screen.getByRole('link', { name: 'View transactions' });
+  expect(transactions.getAttribute('href')).toBe(`/transactions?month=${month}`);
+  transactions.focus();
+  expect(document.activeElement).toBe(transactions);
+  fireEvent.click(transactions);
+  expect(window.location.search).toBe(`?month=${month}`);
+  expect(document.activeElement).toBe(screen.getByRole('main'));
+  expect(screen.getByLabelText('Reporting month').value).toBe(month);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Train fare' }));
+  const modal = await screen.findByRole('dialog');
+  await within(modal).findByRole('option', { name: 'Travel' });
+  const amount = within(modal).getByLabelText('Amount (USD)');
+  fireEvent.change(amount, { target: { value: '15.00' } });
+  fireEvent.submit(amount.form);
+  await screen.findByText('Transaction updated.');
+  fireEvent.click(screen.getByRole('link', { name: 'Reports' }));
+  expect(screen.getByLabelText('Reporting month').value).toBe(month);
+  expect(await screen.findByRole('cell', { name: 'USD 15.00' })).toBeTruthy();
+  expect(screen.queryByRole('cell', { name: 'USD 20.00' })).toBeNull();
+});
+
+/** FEAT-003, TASK-003, AC-003: a direct Transactions link opens only a valid selected month. */
+test.each([
+  ['2026-03', '2026-03'],
+  ['2026-13', '2026-04'],
+])('a Transactions deep link with month %s loads %s', async (query, month) => {
+  fetchMock.mockImplementation(async (path) => {
+    if (path === '/api/v1/auth/session') return session(staffAccount);
+    if (path === '/api/v1/categories') return reply([]);
+    if (path === `/api/v1/transactions?month=${month}`) {
+      return reply({ month, currency: 'USD', entries: [] });
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  });
+
+  openPage(`/transactions?month=${query}`);
+  await screen.findByRole('heading', { name: 'Transactions' });
+  expect(screen.getByLabelText('Reporting month').value).toBe(month);
+  await screen.findByRole('heading', { name: 'No transactions this month' });
+});
+
+/** FEAT-003, TASK-003, AC-003: report load retry retains keyboard focus through repeat failure. */
+test('report retry moves focus to loading and restores it when retry fails', async () => {
+  let finishRetry;
+  const pendingRetry = new Promise((resolve) => { finishRetry = resolve; });
+  fetchMock.mockResolvedValueOnce(session(staffAccount)).mockResolvedValueOnce(reply({}, 503))
+    .mockReturnValueOnce(pendingRetry);
+  openPage('/reports');
+
+  const retry = await screen.findByRole('button', { name: 'Try again' });
+  retry.focus();
+  fireEvent.click(retry);
+  const loading = screen.getByText('Loading report for 2026-04…');
+  expect(document.activeElement.contains(loading)).toBe(true);
+  expect(document.activeElement).not.toBe(document.body);
+  await act(async () => finishRetry(reply({}, 503)));
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Try again' }));
+});
+
+/** FEAT-003, TASK-003, AC-003: reviewing an unconfirmed add focuses Transactions after the modal closes. */
+test('reviewing an unconfirmed dashboard add focuses the destination after closing', async () => {
+  const targetMonth = '2026-03';
+  fetchMock.mockImplementation(async (path, options) => {
+    if (path === '/api/v1/auth/session') return session(staffAccount);
+    if (path === '/api/v1/categories') return reply([{ id: 'travel', name: 'Travel' }]);
+    if (path === '/api/v1/transactions' && options.method === 'POST') return reply({}, 503);
+    if (path === `/api/v1/transactions?month=${targetMonth}`) {
+      return reply({ month: targetMonth, currency: 'USD', entries: [] });
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  openPage('/dashboard');
+  await screen.findByText('No transactions this month.');
+  const trigger = screen.getByRole('button', { name: 'Add transaction' });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const modal = screen.getByRole('dialog');
+  const fields = within(modal);
+  await fields.findByRole('option', { name: 'Travel' });
+  fireEvent.change(fields.getByLabelText('Date'), { target: { value: `${targetMonth}-06` } });
+  fireEvent.change(fields.getByLabelText('Expense category'), { target: { value: 'travel' } });
+  const amount = fields.getByLabelText('Amount (USD)');
+  fireEvent.change(amount, { target: { value: '12.50' } });
+  fireEvent.submit(amount.form);
+
+  const review = await fields.findByRole('button', { name: 'Review transactions' });
+  const main = screen.getByRole('main');
+  const originalFocus = main.focus.bind(main);
+  const focusMain = jest.spyOn(main, 'focus').mockImplementation(() => {
+    expect(modal.open).toBe(false);
+    expect(within(main).getByRole('heading', { name: 'Transactions' })).toBeTruthy();
+    originalFocus();
+  });
+  fireEvent.click(review);
+  expect(focusMain).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(main);
+  expect(screen.getByLabelText('Reporting month').value).toBe(targetMonth);
+  await screen.findByRole('heading', { name: 'No transactions this month' });
+});
+
+/** FEAT-003, TASK-003, AC-003: the focusable export button retries and pins the initiating month. */
+test('staff can retry an export that stays pinned after changing months', async () => {
+  const createDescriptor = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+  const revokeDescriptor = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+  const csv = new Blob(['month\n2026-04\n'], { type: 'text/csv' });
+  const createUrl = jest.fn(() => 'blob:report');
+  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createUrl });
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: jest.fn() });
+  const downloads = [];
+  jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function capture() {
+    downloads.push(this.download);
+  });
+  let finishExport;
+  const exportResponse = new Promise((resolve) => { finishExport = resolve; });
+  const csvResponses = [Promise.resolve(reply({}, 503)), exportResponse];
+  fetchMock.mockImplementation(async (path, options) => {
+    if (path === '/api/v1/auth/session') {
+      return session(staffAccount);
+    }
+    if (path.endsWith('/csv')) {
+      expect(path).toBe('/api/v1/reports/2026-04/csv');
+      expect(options.credentials).toBe('same-origin');
+      return csvResponses.shift();
+    }
+    return reply({ month: path.split('/').at(-1), currency: 'USD', income_total: '0.00',
+      expense_total: '0.00', category_spending: [] });
+  });
+  jest.useFakeTimers();
+  try {
+    openPage('/reports');
+    const exportButton = await screen.findByRole('button', { name: 'Export CSV' });
+    exportButton.focus();
+    expect(document.activeElement).toBe(exportButton);
+    fireEvent.click(exportButton);
+    const retry = await screen.findByRole('button', { name: 'Retry CSV export' });
+    expect(document.activeElement).toBe(retry);
+    fireEvent.click(retry);
+    fireEvent.change(screen.getByLabelText('Reporting month'), { target: { value: '2026-05' } });
+    await act(async () => finishExport({
+      ok: true, headers: new Headers({ 'Content-Type': 'text/csv' }), blob: async () => csv,
+    }));
+    expect(createUrl).toHaveBeenCalledWith(csv);
+    expect(downloads).toEqual(['expense-report-2026-04.csv']);
+    expect(screen.getByText('CSV download started for 2026-04.')).toBeTruthy();
+  } finally {
+    jest.runOnlyPendingTimers();
+    jest.useRealTimers();
+    restoreProperty(URL, 'createObjectURL', createDescriptor);
+    restoreProperty(URL, 'revokeObjectURL', revokeDescriptor);
+  }
 });
 
 /** Run 8cef49087b21436ca18f807ab9dc21b9, TASK-002, AC-002: both roles see historical alerts after usage falls. */
@@ -291,6 +498,7 @@ test('a route render failure leaves the workspace available and can be retried',
   shouldFail = false;
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(screen.getByRole('heading', { name: 'Overview' })).toBeTruthy();
+  await screen.findByText('No transactions this month.');
 });
 
 /** Run c0b2b2da8fd34f97a1b5bc72fbdddab2, TASK-003, AC-003: invitees activate, sign in, and cannot open owner tools. */
@@ -321,6 +529,7 @@ test('an invitee completes onboarding and gets a staff-only workspace', async ()
 
   await screen.findByRole('heading', { name: 'Overview' });
   expect(screen.queryByRole('link', { name: 'Staff access' })).toBeNull();
+  await screen.findByText('No transactions this month.');
   act(() => {
     window.history.pushState(null, '', '/staff');
     window.dispatchEvent(new PopStateEvent('popstate'));
@@ -519,7 +728,8 @@ test('sign-out clears protected content before the server responds', async () =>
   const logout = new Promise((resolve) => { finish = resolve; });
   fetchMock.mockResolvedValueOnce(session(ownerAccount)).mockReturnValueOnce(logout);
   openPage('/');
-  fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+  await screen.findByText('No transactions this month.');
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
   expect(screen.queryByRole('navigation', { name: 'Workspace' })).toBeNull();
   expect(screen.getByRole('status').textContent).toMatch(/signing out/i);
   await act(async () => finish(reply(null, 204)));

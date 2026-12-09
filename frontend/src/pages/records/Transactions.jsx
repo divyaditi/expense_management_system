@@ -38,7 +38,7 @@ function validate(draft, categoryVerified) {
   return fields;
 }
 
-function TransactionDialog({
+export function TransactionDialog({
   action, record, month, currency, categories, request, onClose, onCommit, onConflict,
   onCategoryRetry, onUnconfirmedCreate, fallbackRef,
 }) {
